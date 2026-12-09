@@ -570,3 +570,56 @@ describe('objectives while paused', () => {
     expect(g.s.pendingPopups.some((p) => p.kind === 'chapter')).toBe(true);
   });
 });
+
+describe('motor inrush is the same at every game speed', () => {
+  for (const stepMin of [1 / 60, 1.5]) {
+    it(`a fan's starting surge does not blow a correctly sized fuse (step ${stepMin.toFixed(3)} min)`, () => {
+      const g = mk(4);
+      const bat = place(g, 'bat12-100', 4, 5);
+      const fuse = place(g, 'fuse', 7, 5);
+      fuse.st.rating = 10; // fan runs ~4 A; its start surge is ~16 A for a fraction of a second
+      const fan = place(g, 'fan12', 11, 5);
+      wire(g, bat, 'pos', fuse, 'a');
+      wire(g, fuse, 'b', fan, 'pos');
+      wire(g, fan, 'neg', bat, 'neg');
+      build(g);
+      g.s.t = Math.floor(g.s.t / 1440) * 1440 + 9 * 60; // mid-morning: the fan wants to run
+      for (let k = 0; k < 6; k++) { // start it several times
+        fan.st.on = false; fan.st.wasRunning = false;
+        run(g, 3, stepMin);
+        fan.st.on = true;
+        run(g, 3, stepMin);
+      }
+      expect(fuse.st.blown).toBeFalsy();
+      expect(Math.abs(g.reading(fan.id)!.i)).toBeGreaterThan(3);
+    });
+  }
+});
+
+describe('neutral-ground bonding jumper drawn as a wire', () => {
+  it('counts as exactly one bond', () => {
+    const g = mk(4);
+    const bat = place(g, 'bat12-100', 3, 5);
+    const inv = place(g, 'inv2000', 8, 5);
+    const pnl = place(g, 'panel120', 13, 5);
+    const lt = place(g, 'ac-lights', 18, 4);
+    const rod = place(g, 'rod', 13, 9);
+    wire(g, bat, 'pos', inv, 'dcp', '2');
+    wire(g, bat, 'neg', inv, 'dcn', '2');
+    wire(g, inv, 'L', pnl, 'L', '12');
+    wire(g, inv, 'N', pnl, 'N', '12');
+    wire(g, inv, 'G', pnl, 'G', '12');
+    wire(g, pnl, 'b1', lt, 'L');
+    wire(g, lt, 'N', pnl, 'N');
+    wire(g, lt, 'G', pnl, 'G');
+    wire(g, pnl, 'G', rod, 'G', '6');
+    pnl.st.bonded = false;
+    wire(g, pnl, 'N', pnl, 'G', '6'); // the main bonding jumper, as a wire
+    build(g);
+    const ids = g.inspectNow().map((v) => v.id);
+    expect(ids).not.toContain('multi-bond');
+    expect(ids).not.toContain('no-bond');
+    pnl.st.bonded = true; // jumper AND the panel's own bond screw: now there really are two
+    expect(g.inspectNow().find((v) => v.id === 'multi-bond')?.detail).toMatch(/Found 2 bonds/);
+  });
+});

@@ -548,7 +548,7 @@ const ch4: ChapterDef = {
     {
       id: 'plant', title: 'Build the 48 V power plant', reward: 500,
       text: 'In the shed: 48 V lithium battery → Class-T fuse → DC breaker → 8 kW split-phase inverter → distribution panel (L1, L2, N). Bond neutral to ground at the distribution panel, ground everything to a rod.',
-      hint: 'At 48 V, 8000 W is ~175 A; DC conductors and the fuse are sized at 125% of that (≈220 A): use 4/0 cable (230 A) with a 225–250 A fuse and breaker. On the AC side, check L1–N ≈ 120 V, N–L2 ≈ 120 V, L1–L2 ≈ 240 V with the meter.',
+      hint: 'At 48 V, 8000 W is ~175 A; DC conductors and the fuse are sized at 125% of that (≈220 A): use 4/0 cable (230 A) with a 225–250 A Class-T fuse and DC breaker, and set the battery disconnect to its 250 A size. On the AC side, check L1–N ≈ 120 V, N–L2 ≈ 120 V, L1–L2 ≈ 240 V with the meter.',
       concepts: ['split-phase', 'series-parallel-batteries'],
       done: 'Two 120 V legs, 180° apart: big appliances use 240 V across both legs, and the neutral only carries the imbalance.',
       check: (g) => g.ofModel('dist240').some((d) => {
@@ -559,7 +559,7 @@ const ch4: ChapterDef = {
     {
       id: 'house1', title: 'Energize Elm Cottage', reward: 400,
       text: 'Run a feeder from a 2-pole feeder breaker (F1-L1, F1-L2) plus a neutral from the N bar to the closest house\'s service terminals (L1, N, L2 on its left wall). It is ~110 ft away: size the conductors for ≤ 3% drop at the evening peak.',
-      hint: 'Peak per leg ≈ 20 A. Round trip matters. 6 AWG ≈ 0.49 Ω/1000 ft. Feeder breaker rating must not exceed the wire\'s limit.',
+      hint: 'Design for ≈ 20 A per leg (a house\'s evening peak in a heatwave; a normal evening is nearer 10 A). Round trip matters. 6 AWG ≈ 0.49 Ω/1000 ft. Feeder breaker rating must not exceed the wire\'s limit.',
       concepts: ['voltage-drop', 'distribution-voltage'],
       done: 'The Nguyens have power — and you have revenue.',
       check: (g) => !!g.reading(g.built('house')[0]?.id)?.ok,

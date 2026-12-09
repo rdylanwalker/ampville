@@ -451,6 +451,8 @@ export function inspect(world: World, sol: Solution | null, opts: { chapter?: nu
     const nTerms: string[] = [];
     g.walk({ c: src.id, t: 'N' }, () => [], (c, t) => {
       if (model(c) === 'house') return false;
+      // Stop at ground: a bonding jumper is ONE bond, not a doorway into the ground network.
+      if (roleOf(c, t) === 'ground') return false;
       members.push(c);
       nTerms.push(tkey(c.id, t));
       return true;

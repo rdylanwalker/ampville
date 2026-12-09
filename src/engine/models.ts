@@ -305,6 +305,8 @@ const battery: Model = {
 export function loadHi(p: PartDef) {
   return num(p, 'vNom') <= 48 ? 1.25 : 1.1;
 }
+/** How long a motor's starting surge lasts, in game minutes (~0.6 s). */
+const INRUSH_MIN = 0.01;
 const load: Model = {
   stamp(c) {
     const { comp, part } = c;
@@ -376,6 +378,9 @@ const load: Model = {
     if (st.damaged || !c.r.demand) return;
     const vNom = num(c.part, 'vNom');
     const frac = Math.abs(c.r.v) / vNom;
+    // A motor's starting surge lasts well under a second. End it at a fixed time (not "after one
+    // sim step") so it is the same at every game speed. A stalled motor (low voltage) keeps it.
+    if (num(c.part, 'inrush') && !st.wasRunning && frac > 0.5) out.push({ t: INRUSH_MIN, kind: 'inrush-end', compId: c.comp.id, apply: () => { st.wasRunning = true; } });
     const kind = str(c.part, 'kind');
     const name = c.part.short;
     const hiOk = loadHi(c.part);
