@@ -8,6 +8,7 @@ import { CONCEPTS, concept, type Concept } from '../game/concepts';
 import { CONTRACT_MIN, CONTRACT_PAY, LEVEL_HIRE, LEVEL_WAGE, LOAN_RATE, SPEEDS, type Game } from '../game/game';
 import { netOf } from '../game/ledger';
 import type { Job, Popup } from '../game/types';
+import { morphInner } from './morph';
 import type { Overlay } from './render';
 import { clean, clockStr, esc, fmtA, fmtMoney, fmtV, fmtW, fmtWh, ROLE_NAME } from './util';
 
@@ -72,8 +73,13 @@ export class Hud {
     this.last[id] = html;
     const el = document.getElementById(id);
     if (!el) return;
-    el.innerHTML = html;
-    for (const cv of el.querySelectorAll<HTMLCanvasElement>('canvas[data-thumb]')) this.host.thumb(cv.dataset.thumb!, cv);
+    morphInner(el, html);
+    // Draw only part thumbnails that are new (kept canvases still show their picture).
+    for (const cv of el.querySelectorAll<HTMLCanvasElement>('canvas[data-thumb]')) {
+      if (cv.dataset.drawn === cv.dataset.thumb) continue;
+      this.host.thumb(cv.dataset.thumb!, cv);
+      cv.dataset.drawn = cv.dataset.thumb;
+    }
   }
   reset() {
     this.last = {};
