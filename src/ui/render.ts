@@ -78,6 +78,29 @@ export class Renderer {
   wood: CanvasPattern | null = null;
   time = 0;
   fan = new Map<string, number>();
+  nameLabels: { txt: string; short: string; x: number; y: number; size: number; prio: number }[] = [];
+  /** Draw the queued part labels, greedily skipping any that would overlap one already drawn
+   *  (selected/hovered first). A long label that collides falls back to just the tag. */
+  flushNameLabels() {
+    const ctx = this.ctx;
+    const placed: { x0: number; y0: number; x1: number; y1: number }[] = [];
+    const fits = (r: { x0: number; y0: number; x1: number; y1: number }) => !placed.some((q) => r.x0 < q.x1 && r.x1 > q.x0 && r.y0 < q.y1 && r.y1 > q.y0);
+    const items = this.nameLabels.sort((a, b) => a.prio - b.prio);
+    for (const it of items) {
+      for (const txt of it.txt === it.short ? [it.txt] : [it.txt, it.short]) {
+        if (!txt) continue;
+        ctx.font = `600 ${it.size}px Barlow, system-ui, sans-serif`;
+        const m = ctx.measureText(txt).width;
+        const r = { x0: it.x - m / 2 - 5, y0: it.y - 3, x1: it.x + m / 2 + 5, y1: it.y + it.size + 4 };
+        if (it.prio === 0 || fits(r)) {
+          placed.push(r);
+          this.label(txt, it.x, it.y, '#1e2418', 'center', it.size, true, 'rgba(255,255,255,.72)');
+          break;
+        }
+      }
+    }
+    this.nameLabels = [];
+  }
 
   constructor(public canvas: HTMLCanvasElement, public cam: Camera) {
     this.ctx = canvas.getContext('2d')!;
@@ -179,6 +202,7 @@ export class Renderer {
     for (const ws of pairs.values()) if (ws.length > 1) ws.forEach((w, i) => this.fan.set(w.id, i - (ws.length - 1) / 2));
     for (const w of g.world.wires) this.drawWire(g, w, ov, sol?.wire.get(w.id)?.i ?? 0);
     for (const c of g.world.comps) this.drawComp(g, c, ov, sol?.comp.get(c.id));
+    this.flushNameLabels();
     for (const c of g.world.comps) this.drawTerminals(g, c, ov);
     for (const t of g.ch.trees ?? []) this.drawTree(t);
     this.drawWorkers(g);
@@ -187,6 +211,54 @@ export class Renderer {
     this.drawWeatherAndNight(g, ov);
     if (ov.thermal) this.drawThermalLegend();
     this.drawToolOverlay(g, ov);
+    this.drawLoupe(g, ov);
+  }
+
+  /** With the wire or meter tool, when several terminals crowd the cursor, show a magnified
+   *  view beside it so the player can see exactly which terminal will be picked. */
+  drawLoupe(g: Game, ov: Overlay) {
+    if ((ov.tool !== 'wire' && ov.tool !== 'meter') || !ov.mouse) return;
+    const mx = this.sx(ov.mouse.x), my = this.sy(ov.mouse.y);
+    const near: { x: number; y: number }[] = [];
+    for (const c of g.world.comps) {
+      if (part(c.part).model === 'bus' || part(c.part).model === 'house') continue;
+      for (const t of part(c.part).terminals) {
+        const o = rotOffset(t.dx, t.dy, c.rot);
+        const x = this.sx(c.x + o.dx), y = this.sy(c.y + o.dy);
+        if (Math.hypot(x - mx, y - my) < 34) near.push({ x, y });
+      }
+    }
+    if (near.length < 2) return;
+    let dmin = Infinity;
+    for (let i = 0; i < near.length; i++) for (let j = i + 1; j < near.length; j++) dmin = Math.min(dmin, Math.hypot(near[i].x - near[j].x, near[i].y - near[j].y));
+    if (dmin > 22) return; // roomy enough to aim at directly
+    const R = 70, Z = 3;
+    let lx = mx + R + 30, ly = my + R + 30;
+    if (lx + R > this.W - 4) lx = mx - R - 30;
+    if (ly + R > this.H - 4) ly = my - R - 30;
+    const ctx = this.ctx, d = this.dpr;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(lx, ly, R, 0, Math.PI * 2);
+    ctx.fillStyle = '#fff';
+    ctx.fill();
+    ctx.clip();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(this.canvas, (mx - R / Z) * d, (my - R / Z) * d, ((2 * R) / Z) * d, ((2 * R) / Z) * d, (lx - R) * d, (ly - R) * d, 2 * R * d, 2 * R * d);
+    ctx.restore();
+    ctx.save();
+    ctx.strokeStyle = '#1e2418';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(lx, ly, R, 0, Math.PI * 2);
+    ctx.stroke();
+    // cursor position inside the loupe
+    ctx.strokeStyle = 'rgba(30,36,24,.8)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(lx - 8, ly); ctx.lineTo(lx + 8, ly); ctx.moveTo(lx, ly - 8); ctx.lineTo(lx, ly + 8);
+    ctx.stroke();
+    ctx.restore();
   }
 
   /** Draw a part icon into a small catalog/inspector canvas. */
@@ -567,7 +639,8 @@ export class Renderer {
       // Tag (or the player's own label) so identical parts can be told apart.
       const full = c.name ?? `${c.tag ?? ''} · ${p.short}`;
       const txt = s * Math.max(p.w, 1) > 34 ? full : s > 12 ? (c.name ?? c.tag ?? '') : '';
-      if (txt) this.label(txt, x, y + fh / 2 + 4, '#1e2418', 'center', s > 50 ? 12 : 11, true, 'rgba(255,255,255,.72)');
+      // Queued, not drawn: flushNameLabels() places them so they never pile up on each other.
+      if (txt) this.nameLabels.push({ txt, short: c.name ?? c.tag ?? '', x, y: y + fh / 2 + 4, size: s > 50 ? 12 : 11, prio: ov.sel?.comp === c.id || ov.hover.comp === c.id ? 0 : 1 });
     }
     if (c.removing || c.replacing || c.st.nextOpts) this.label(c.removing ? '✕ REMOVE & SELL' : 'SWAP', x, y - fh / 2 - 16, '#fff', 'center', 11, true, c.removing ? '#e8251a' : '#b57d00');
     if (p.model === 'house') this.label(c.name ?? 'House', x, y - h / 2 - 18, '#fff', 'center', 13, true, 'rgba(20,24,18,.75)');

@@ -303,8 +303,9 @@ function tooltip(mx: number, my: number, rect: DOMRect) {
   const g = game!;
   const h = ov.hover;
   let html = '';
-  // Anchor next to the thing described (so it moves with the map), else next to the mouse.
-  let ax = mx + 14, ay = my + 14;
+  // Anchor above the thing described (so it moves with the map and does not cover the leads
+  // beside it), else next to the mouse. `box` is the described thing's screen box.
+  let box: { cx: number; top: number; bottom: number } | undefined;
   if (h.term) {
     const c = g.comp(h.term.c)!;
     const P = part(c.part);
@@ -313,28 +314,32 @@ function tooltip(mx: number, my: number, rect: DOMRect) {
     const n = g.sol?.nodeOf.get(`${c.id}.${t.id}`);
     const grp = n !== undefined && g.sol ? g.sol.group[n] : -1;
     const vtxt = !c.built || n === undefined || !g.sol || grp < 0 ? '' : g.sol.grounded.has(grp) ? `${fmtV(g.sol.v[n])} to earth` : 'Floating system (not connected to earth)';
-    html = `<b>${esc(P.short)} · ${esc(t.label === '•' ? `terminal ${t.id.toUpperCase()}` : t.label)}</b><span>${role[t.role]}${t.hint ? ` · ${esc(t.hint)}` : ''}</span>${vtxt ? `<span>${vtxt}</span>` : ''}`;
+    html = `<b>${c.tag ? `${esc(c.name ?? c.tag)} · ` : ''}${esc(P.short)} · ${esc(t.label === '•' ? `terminal ${t.id.toUpperCase()}` : t.label)}</b><span>${role[t.role]}${t.hint ? ` · ${esc(t.hint)}` : ''}</span>${vtxt ? `<span>${vtxt}</span>` : ''}`;
     const tp = wirePos(g.world, h.term);
-    ax = rect.left + renderer.sx(tp.x) + 14;
-    ay = rect.top + renderer.sy(tp.y) + 14;
+    const R = renderer.termRadius() + 4;
+    box = { cx: rect.left + renderer.sx(tp.x), top: rect.top + renderer.sy(tp.y) - R, bottom: rect.top + renderer.sy(tp.y) + R };
   } else if (h.comp) {
     const c = g.comp(h.comp)!;
     const r = g.reading(c.id);
-    html = `<b>${esc(c.name ?? part(c.part).name)}</b>${r && c.built ? `<span>${esc(r.status)}</span>` : c.built ? '' : '<span>Planned</span>'}`;
+    html = `<b>${c.tag && !c.name ? `${esc(c.tag)} · ` : ''}${esc(c.name ?? part(c.part).name)}</b>${r && c.built ? `<span>${esc(r.status)}</span>` : c.built ? '' : '<span>Planned</span>'}`;
     const F = footprint(c);
-    ax = rect.left + renderer.sx(c.x + F.w / 2) + 10;
-    ay = rect.top + renderer.sy(c.y - F.h / 2);
+    box = { cx: rect.left + renderer.sx(c.x), top: rect.top + renderer.sy(c.y - F.h / 2) - 4, bottom: rect.top + renderer.sy(c.y + F.h / 2) + 22 };
   } else if (h.wire) {
     const w = g.wire(h.wire)!;
     const r = g.sol?.wire.get(w.id);
-    html = `<b>${w.gauge} AWG · ${w.length} ft</b>${w.built && r ? `<span>${Math.abs(r.i).toFixed(2)} A · ${w.tempC.toFixed(0)}°C</span>` : '<span>Planned</span>'}`;
+    html = `<b>${w.gauge} AWG · ${w.length} ft</b><span>${esc(`${g.endText(w.a)} → ${g.endText(w.b)}`)}</span>${w.built && r ? `<span>${Math.abs(r.i).toFixed(2)} A · ${w.tempC.toFixed(0)}°C</span>` : '<span>Planned</span>'}`;
   }
   if (!html) return hideTip();
   if (tip.innerHTML !== html) tip.innerHTML = html;
   tip.hidden = false;
   // keep it on screen
   const tw = tip.offsetWidth, th = tip.offsetHeight;
-  if (ax + tw > window.innerWidth - 8) ax = Math.max(8, ax - tw - 28);
+  let ax = mx + 14, ay = my + 14;
+  if (box) {
+    ax = box.cx - tw / 2;
+    ay = box.top - th - 6 >= rect.top ? box.top - th - 6 : box.bottom + 6;
+  }
+  ax = Math.max(8, Math.min(ax, window.innerWidth - tw - 8));
   if (ay + th > window.innerHeight - 8) ay = Math.max(8, window.innerHeight - th - 8);
   tip.style.left = `${Math.round(ax)}px`;
   tip.style.top = `${Math.round(ay)}px`;
@@ -355,6 +360,16 @@ window.addEventListener('keydown', (e) => {
     // R turns the part you are about to place, or the selected planned part.
     if (ov.ghost) { ov.ghost.rot = ((ov.ghost.rot ?? 0) + 1) % 4; ov.ghost.ok = !game.placeCheck(ov.ghost.part, ov.ghost.x, ov.ghost.y, undefined, ov.ghost.rot); }
     else if (ov.sel?.comp) { const err = game.rotate(ov.sel.comp); if (err) game.toast(err); }
+  }
+  else if (k.startsWith('arrow') && ov.sel?.comp) {
+    // Nudge a planned part one grid step (Shift: a whole foot) — easier than dragging in a tight spot.
+    const c = game.comp(ov.sel.comp);
+    if (!c) return;
+    const d = e.shiftKey ? 1 : 0.25;
+    const dx = k === 'arrowleft' ? -d : k === 'arrowright' ? d : 0, dy = k === 'arrowup' ? -d : k === 'arrowdown' ? d : 0;
+    const err = game.movePlanned(c.id, snap(c.x + dx), snap(c.y + dy));
+    if (err) game.toast(err);
+    e.preventDefault();
   }
   else if (k === 't') ov.thermal = !ov.thermal;
   else if (k === 'f') ov.flow = !ov.flow;

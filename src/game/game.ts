@@ -321,6 +321,7 @@ export class Game {
   }
   addWire(a: TermRef, b: TermRef, g: string): Wire | string {
     if (a.c === b.c && a.t === b.t) return 'Same terminal';
+    if (!this.comp(a.c) || !this.comp(b.c) || !termDef(this.comp(a.c)!.part, a.t) || !termDef(this.comp(b.c)!.part, b.t)) return 'No such terminal';
     if (this.world.wires.some((w) => !w.removing && ((w.a.c === a.c && w.a.t === a.t && w.b.c === b.c && w.b.t === b.t) || (w.a.c === b.c && w.a.t === b.t && w.b.c === a.c && w.b.t === a.t)))) return 'Already connected';
     if (!this.ch.gauges.includes(g) && !this.s.sandbox) return 'Gauge not stocked';
     const length = this.wireLength(a, b);

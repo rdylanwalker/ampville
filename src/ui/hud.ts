@@ -158,7 +158,7 @@ export class Hud {
     if (ov.tool === 'meter') return this.host.meterText ?? (ov.probes.length === 1 ? 'Now click the black (COM) probe terminal' : 'Click two terminals for volts, or one wire for amps');
     if (ov.tool === 'lock') return 'Click a switch, breaker or panel that is OFF to apply your padlock';
     if (ov.tool === 'delete') return 'Click a part or wire. Planned items are refunded; built ones get a removal job.';
-    return 'Drag to pan · wheel to zoom · drag planned (blue) parts to move them';
+    return 'Drag to pan · wheel to zoom · drag planned (blue) parts to move them (arrow keys nudge, R rotates)';
   }
 
   // ───────── catalog ─────────
