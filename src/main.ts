@@ -264,10 +264,14 @@ canvas.addEventListener('pointermove', (e) => {
     ov.ghost.y = snap(w.y);
     ov.ghost.ok = !game.placeCheck(ov.ghost.part, ov.ghost.x, ov.ghost.y, undefined, ov.ghost.rot);
   }
-  tooltip(e.clientX, e.clientY);
 });
+// The tooltip is redrawn every frame (see updateTooltip): it follows the map when you pan
+// or zoom, and disappears when the map is not the screen you are looking at.
+let pointer: { x: number; y: number } | undefined;
+canvas.addEventListener('pointermove', (e) => { pointer = { x: e.clientX, y: e.clientY }; });
 canvas.addEventListener('pointerup', () => { drag = null; });
-canvas.addEventListener('pointerleave', () => { ov.hover = {}; ov.mouse = undefined; tip.hidden = true; });
+canvas.addEventListener('pointerleave', () => { ov.hover = {}; ov.mouse = undefined; pointer = undefined; hideTip(); });
+window.addEventListener('blur', () => { pointer = undefined; hideTip(); });
 canvas.addEventListener('wheel', (e) => {
   e.preventDefault();
   const r = canvas.getBoundingClientRect();
@@ -280,10 +284,27 @@ canvas.addEventListener('wheel', (e) => {
 }, { passive: false });
 
 const tip = document.getElementById('tip')!;
-function tooltip(x: number, y: number) {
+function hideTip() {
+  tip.hidden = true;
+}
+/** Called every frame. Hover is recomputed from the last mouse position, because the map can
+ *  move under a still mouse (panning, zooming, parts moving). */
+function updateTooltip() {
+  const modalOpen = !document.getElementById('modal')!.hidden;
+  const menuOpen = !document.getElementById('menu')!.hidden;
+  if (!game || !pointer || modalOpen || menuOpen || drag?.kind === 'move') return hideTip();
+  const r = canvas.getBoundingClientRect();
+  const px = pointer.x - r.left, py = pointer.y - r.top;
+  if (px < 0 || py < 0 || px > r.width || py > r.height) return hideTip();
+  ov.hover = hitTest(px, py);
+  tooltip(pointer.x, pointer.y, r);
+}
+function tooltip(mx: number, my: number, rect: DOMRect) {
   const g = game!;
   const h = ov.hover;
   let html = '';
+  // Anchor next to the thing described (so it moves with the map), else next to the mouse.
+  let ax = mx + 14, ay = my + 14;
   if (h.term) {
     const c = g.comp(h.term.c)!;
     const P = part(c.part);
@@ -293,21 +314,30 @@ function tooltip(x: number, y: number) {
     const grp = n !== undefined && g.sol ? g.sol.group[n] : -1;
     const vtxt = !c.built || n === undefined || !g.sol || grp < 0 ? '' : g.sol.grounded.has(grp) ? `${fmtV(g.sol.v[n])} to earth` : 'Floating system (not connected to earth)';
     html = `<b>${esc(P.short)} · ${esc(t.label === '•' ? `terminal ${t.id.toUpperCase()}` : t.label)}</b><span>${role[t.role]}${t.hint ? ` · ${esc(t.hint)}` : ''}</span>${vtxt ? `<span>${vtxt}</span>` : ''}`;
+    const tp = wirePos(g.world, h.term);
+    ax = rect.left + renderer.sx(tp.x) + 14;
+    ay = rect.top + renderer.sy(tp.y) + 14;
   } else if (h.comp) {
     const c = g.comp(h.comp)!;
     const r = g.reading(c.id);
     html = `<b>${esc(c.name ?? part(c.part).name)}</b>${r && c.built ? `<span>${esc(r.status)}</span>` : c.built ? '' : '<span>Planned</span>'}`;
+    const F = footprint(c);
+    ax = rect.left + renderer.sx(c.x + F.w / 2) + 10;
+    ay = rect.top + renderer.sy(c.y - F.h / 2);
   } else if (h.wire) {
     const w = g.wire(h.wire)!;
     const r = g.sol?.wire.get(w.id);
     html = `<b>${w.gauge} AWG · ${w.length} ft</b>${w.built && r ? `<span>${Math.abs(r.i).toFixed(2)} A · ${w.tempC.toFixed(0)}°C</span>` : '<span>Planned</span>'}`;
   }
-  tip.hidden = !html || !!drag;
-  if (html) {
-    tip.innerHTML = html;
-    tip.style.left = `${x + 14}px`;
-    tip.style.top = `${y + 14}px`;
-  }
+  if (!html) return hideTip();
+  if (tip.innerHTML !== html) tip.innerHTML = html;
+  tip.hidden = false;
+  // keep it on screen
+  const tw = tip.offsetWidth, th = tip.offsetHeight;
+  if (ax + tw > window.innerWidth - 8) ax = Math.max(8, ax - tw - 28);
+  if (ay + th > window.innerHeight - 8) ay = Math.max(8, window.innerHeight - th - 8);
+  tip.style.left = `${Math.round(ax)}px`;
+  tip.style.top = `${Math.round(ay)}px`;
 }
 
 window.addEventListener('keydown', (e) => {
@@ -353,7 +383,8 @@ function frame(now: number) {
     if (needFull || fullT > 0.4) { hud.update(true); needFull = false; fullT = 0; } else hud.update(false);
     saveT += dt;
     if (saveT > 15) { saveT = 0; save(); }
-  }
+    updateTooltip();
+  } else hideTip();
   requestAnimationFrame(frame);
 }
 new ResizeObserver(() => renderer.resize()).observe(canvas);
