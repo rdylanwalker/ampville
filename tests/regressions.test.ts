@@ -1,0 +1,351 @@
+// Regression tests for bugs and exploits found in the multi-persona playtest,
+// plus the money-recovery features (sell-back, loans, service calls, insolvency).
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Comp } from '../src/engine/types';
+import { CONTRACT_MIN, CONTRACT_PAY, Game, newState } from '../src/game/game';
+
+beforeEach(() => {
+  vi.spyOn(Math, 'random').mockReturnValue(0.999);
+});
+
+function mk(ch: number) {
+  const g = new Game(newState(ch), true);
+  g.s.pendingPopups = [];
+  return g;
+}
+function run(g: Game, minutes: number, stepMin = 0.5) {
+  for (let t = 0; t < minutes; t += stepMin) {
+    g.s.pendingPopups = [];
+    g.step(stepMin);
+    g.checkObjective();
+  }
+  g.s.pendingPopups = [];
+}
+function place(g: Game, p: string, x: number, y: number): Comp {
+  const c = g.place(p, x, y);
+  if (typeof c === 'string') throw new Error(`${p}: ${c}`);
+  return c;
+}
+function wire(g: Game, a: Comp, at: string, b: Comp, bt: string, gauge = '14') {
+  const w = g.addWire({ c: a.id, t: at }, { c: b.id, t: bt }, gauge);
+  if (typeof w === 'string') throw new Error(w);
+  return w;
+}
+function build(g: Game, maxMin = 900) {
+  g.dispatch();
+  for (let t = 0; t < maxMin && g.s.jobs.length; t += 1) run(g, 1);
+  expect(g.s.jobs.length).toBe(0);
+}
+
+describe('money exploits', () => {
+  it('dragging a planned part then cancelling its wire refunds only what was paid', () => {
+    const g = mk(3);
+    const start = g.s.cash;
+    const a = place(g, 'bus-pos', 60, 60);
+    const b = place(g, 'bus-pos', 62, 60);
+    const w = wire(g, a, 'j', b, 'j', '4/0');
+    expect(g.movePlanned(b.id, 90, 120)).toBeNull(); // longer wire: charged the difference
+    g.remove({ wireId: w.id });
+    g.remove({ compId: a.id });
+    g.remove({ compId: b.id });
+    expect(g.s.cash).toBeCloseTo(start, 6);
+  });
+
+  it('refuel is billed on delivery, not at order time', () => {
+    const g = mk(3);
+    const gen = place(g, 'genset7k', 60, 100);
+    build(g);
+    gen.st.fuel = 30;
+    g.orderRefuel(gen.id); // full tank: refused
+    expect(g.s.jobs.length).toBe(0);
+    gen.st.fuel = 10;
+    const before = g.s.cash;
+    g.orderRefuel(gen.id);
+    expect(g.s.cash).toBe(before); // nothing charged yet
+    gen.st.fuel = 2;
+    build(g);
+    expect(gen.st.fuel).toBe(30);
+    // 28 gallons delivered and billed (wages also ran while the crew drove)
+    const fuel = Object.values(g.s.ledger).reduce((acc, l) => acc + (l.items.Fuel ?? 0), 0);
+    expect(fuel).toBeCloseTo(-28 * g.s.fuelPrice, 4);
+  });
+
+  it('re-selecting the same fuse rating does not give a free replacement', () => {
+    const g = mk(1);
+    const fuse = g.built('fuse')[0];
+    fuse.st.blown = true;
+    const before = g.s.cash;
+    g.setRating(fuse.id, fuse.st.rating!);
+    expect(g.s.cash).toBe(before - 3);
+  });
+});
+
+describe('engine bugs', () => {
+  it('a motor that starts normally does not slowly burn out', () => {
+    const g = mk(1);
+    g.s.cash = 20000;
+    const bp = g.built('bus-pos')[0];
+    const bn = g.built('bus-neg')[0];
+    const wp = place(g, 'bus-pos', 70, 10);
+    const wn = place(g, 'bus-neg', 70, 13);
+    wire(g, bp, 'j', wp, 'j', '2');
+    wire(g, bn, 'j', wn, 'j', '2');
+    const fr = place(g, 'fridge12', 88, 22);
+    const fan = place(g, 'fan12', 75, 22);
+    wire(g, wp, 'j', fr, 'pos', '12');
+    wire(g, fr, 'neg', wn, 'j', '12');
+    wire(g, wp, 'j', fan, 'pos', '12');
+    wire(g, fan, 'neg', wn, 'j', '12');
+    build(g);
+    run(g, 8 * 60, 1);
+    expect(fr.st.damaged).toBeFalsy();
+    expect(fr.st.dmg ?? 0).toBeLessThan(0.02);
+    expect(fan.st.dmg ?? 0).toBeLessThan(0.02);
+  });
+
+  it('series solar strings survive dawn', () => {
+    const g = mk(2);
+    g.s.cash = 50000;
+    const b1 = place(g, 'bat12-100', 44, 34);
+    const b2 = place(g, 'bat12-100', 44, 37);
+    const cf = place(g, 'fuse', 46.3, 37.6);
+    cf.st.rating = 40;
+    const cc = place(g, 'cc-mppt30', 52, 37);
+    wire(g, b1, 'pos', b2, 'neg', '2/0');
+    wire(g, b2, 'pos', cf, 'a', '8');
+    wire(g, cf, 'b', cc, 'bp', '8');
+    wire(g, cc, 'bn', b1, 'neg', '8');
+    build(g);
+    const panels = [0, 1, 2, 3].map((k) => place(g, 'pv200', 35 + k * 7, 62));
+    const pp = place(g, 'bus-pos', 50, 70);
+    const pn = place(g, 'bus-neg', 50, 73);
+    for (let s = 0; s < 4; s += 2) {
+      wire(g, panels[s], 'neg', panels[s + 1], 'pos', '10');
+      wire(g, panels[s], 'pos', pp, 'j', '10');
+      wire(g, panels[s + 1], 'neg', pn, 'j', '10');
+    }
+    wire(g, pp, 'j', cc, 'pvp', '10');
+    wire(g, pn, 'j', cc, 'pvn', '10');
+    build(g);
+    g.s.t = Math.ceil(g.s.t / 1440) * 1440 + 5.5 * 60;
+    run(g, 120, 0.25);
+    expect(panels.every((p) => !p.st.damaged)).toBe(true);
+    expect(cc.st.damaged).toBeFalsy();
+  });
+
+  it('a lithium battery cut off by its BMS can be recharged by solar', () => {
+    const g = mk(4); // sandbox
+    const bat = place(g, 'bat48-lfp', 20, 50);
+    const f = place(g, 'fuse-t', 24, 49);
+    f.st.rating = 125;
+    const cc = place(g, 'cc-mppt60', 30, 50);
+    const p1 = place(g, 'pv400', 40, 70);
+    const p2 = place(g, 'pv400', 48, 70);
+    wire(g, bat, 'pos', f, 'a', '2');
+    wire(g, f, 'b', cc, 'bp', '6');
+    wire(g, cc, 'bn', bat, 'neg', '6');
+    build(g);
+    wire(g, p1, 'neg', p2, 'pos', '10');
+    wire(g, p1, 'pos', cc, 'pvp', '10');
+    wire(g, p2, 'neg', cc, 'pvn', '10');
+    build(g);
+    bat.st.soc = 0;
+    bat.st.bms = 'noDischarge';
+    g.s.weather = { kind: 'clear', until: 0 };
+    g.s.t = Math.ceil(g.s.t / 1440) * 1440 + 11 * 60;
+    run(g, 60, 1);
+    expect(bat.st.soc!).toBeGreaterThan(0.02);
+  });
+
+  it('an empty lithium bank with an inverter on it recovers from solar (LFP wake)', () => {
+    const g = mk(4);
+    const bat = place(g, 'bat48-lfp', 20, 50);
+    const f = place(g, 'fuse-t', 24, 49);
+    f.st.rating = 150;
+    const inv = place(g, 'inv6000', 30, 40);
+    const cc = place(g, 'cc-mppt60', 30, 55);
+    wire(g, bat, 'pos', f, 'a', '2/0');
+    wire(g, f, 'b', inv, 'dcp', '2/0');
+    wire(g, inv, 'dcn', bat, 'neg', '2/0');
+    wire(g, f, 'b', cc, 'bp', '6');
+    wire(g, cc, 'bn', bat, 'neg', '6');
+    const ps = [0, 1, 2, 3].map((k) => place(g, 'pv400', 40 + k * 8, 70));
+    wire(g, ps[0], 'neg', ps[1], 'pos', '10');
+    wire(g, ps[2], 'neg', ps[3], 'pos', '10');
+    wire(g, ps[0], 'pos', cc, 'pvp', '10');
+    wire(g, ps[2], 'pos', cc, 'pvp', '10');
+    wire(g, ps[1], 'neg', cc, 'pvn', '10');
+    wire(g, ps[3], 'neg', cc, 'pvn', '10');
+    build(g);
+    g.s.weather = { kind: 'clear', until: 0 };
+    g.s.t = Math.ceil(g.s.t / 1440) * 1440 + 10 * 60;
+    g.toggle(inv.id);
+    run(g, 10, 0.5); // controller locks on to the battery
+    bat.st.soc = 0;
+    bat.st.bms = 'noDischarge';
+    let nc = 0;
+    for (let k = 0; k < 240; k++) { g.step(0.5); if (!g.sol!.converged) nc++; }
+    expect(nc).toBeLessThan(5);
+    expect(bat.st.soc!).toBeGreaterThan(0.05);
+    expect(bat.st.soc!).toBeLessThanOrEqual(1);
+  });
+
+  it('chapter 4 profit streak counts profitable days', () => {
+    const g = mk(3);
+    g.s.objectiveIdx = g.ch.objectives.findIndex((o) => o.id === 'profit');
+    g.s.t = Math.ceil(g.s.t / 1440) * 1440 + 1; // start just after midnight
+    for (let d = 0; d < 6; d++) {
+      g.book('Revenue', 1000);
+      run(g, 1440, 5);
+    }
+    expect(g.s.objectivesDone).toContain('profit');
+  });
+
+  it('borrowing money does not count as a profitable day', () => {
+    const g = mk(3);
+    g.s.objectiveIdx = g.ch.objectives.findIndex((o) => o.id === 'profit');
+    g.s.t = Math.ceil(g.s.t / 1440) * 1440 + 1;
+    for (let d = 0; d < 6; d++) {
+      g.borrow(2000);
+      g.book('Fuel', -100);
+      run(g, 1440, 5);
+    }
+    expect(g.s.objectivesDone).not.toContain('profit');
+  });
+
+  it('a stale lightning flash timestamp is cleared on load', () => {
+    const s = newState(0);
+    s.flags.flash = 600000;
+    s.flags.toast = 'x';
+    const g = new Game(JSON.parse(JSON.stringify(s)));
+    expect(g.s.flags.flash).toBeUndefined();
+    expect(g.s.flags.toast).toBeUndefined();
+  });
+});
+
+describe('penalty dodges and objective bypasses', () => {
+  it("a crew's lock cannot be removed while they are working under it", () => {
+    const g = mk(1);
+    const disc = g.built('disconnect')[0];
+    g.toggle(disc.id);
+    g.toggleLock(disc.id);
+    expect(disc.st.locked).toBe(true);
+    const bp = g.built('bus-pos')[0];
+    const wp = place(g, 'bus-pos', 70, 10);
+    wire(g, bp, 'j', wp, 'j', '4');
+    g.dispatch();
+    for (let k = 0; k < 400 && !g.s.jobs.some((j) => j.lockedBy); k++) run(g, 0.5, 0.5);
+    expect(g.s.jobs.some((j) => j.lockedBy === disc.id)).toBe(true);
+    g.toggleLock(disc.id);
+    expect(disc.st.locked).toBe(true);
+  });
+
+  it('chapter 1 switch objective needs the switch to actually control the bulb', () => {
+    const g = mk(0);
+    g.s.cash = 5000;
+    const bat = place(g, 'bat12-50', 4, 5);
+    const bulb = place(g, 'bulb12', 12, 5);
+    wire(g, bat, 'pos', bulb, 'a');
+    wire(g, bulb, 'b', bat, 'neg');
+    build(g);
+    g.meterVoltage({ c: bulb.id, t: 'a' }, { c: bulb.id, t: 'b' });
+    g.meterCurrent(g.world.wires[0].id);
+    run(g, 2);
+    expect(g.objective?.id).toBe('switch');
+    const sw = place(g, 'switch', 8, 3); // never wired into the circuit
+    build(g);
+    g.toggle(sw.id);
+    run(g, 1);
+    g.toggle(sw.id);
+    run(g, 2);
+    expect(g.objective?.id).toBe('switch');
+  });
+
+  it('chapter 2 starting kit passes inspection', () => {
+    const g = mk(1);
+    expect(g.inspectNow()).toEqual([]);
+  });
+});
+
+describe('digging out of debt', () => {
+  it('selling a used part refunds part of its value', () => {
+    const g = mk(1);
+    const bulb = g.built('bulb12')[0];
+    const before = g.s.cash;
+    const value = g.resaleValue(bulb);
+    expect(value).toBeGreaterThan(0);
+    g.remove({ compId: bulb.id });
+    build(g);
+    expect(g.comp(bulb.id)).toBeUndefined();
+    const sales = g.s.ledger.reduce((a, l) => a + (l.items['Equipment sales'] ?? 0), 0);
+    expect(sales).toBeGreaterThanOrEqual(value);
+    void before;
+  });
+
+  it('loans add cash, accrue interest at midnight, and can be repaid', () => {
+    const g = mk(1);
+    const c0 = g.s.cash;
+    g.borrow(500);
+    expect(g.s.cash).toBe(c0 + 500);
+    expect(g.s.loan!.balance).toBe(500);
+    g.borrow(1e9);
+    expect(g.s.loan!.balance).toBeLessThanOrEqual(g.creditLimit());
+    const owed = g.s.loan!.balance;
+    g.s.t = Math.ceil(g.s.t / 1440) * 1440 - 1;
+    run(g, 2, 1);
+    expect(g.s.loan!.balance).toBeGreaterThan(owed);
+    g.s.cash = 1e6;
+    g.repay(1e9);
+    expect(g.s.loan!.balance).toBe(0);
+  });
+
+  it('an idle worker can take a paid service call', () => {
+    const g = mk(0);
+    const w = g.s.workers[0];
+    g.sendOnContract(w.id);
+    expect(w.status).toBe('contract');
+    run(g, CONTRACT_MIN + 2, 1);
+    expect(w.status).toBe('idle');
+    const earned = g.s.ledger.reduce((a, l) => a + (l.items['Contract work'] ?? 0), 0);
+    expect(earned).toBe(CONTRACT_PAY[w.level]);
+    const wages = g.s.ledger.reduce((a, l) => a + (l.items.Labor ?? 0), 0);
+    expect(earned + wages).toBeGreaterThan(0); // worth doing
+  });
+
+  it('purchases are blocked below zero, but recovery actions are not', () => {
+    const g = mk(0);
+    g.s.cash = -500;
+    expect(g.place('bulb12', 10, 5)).toBe('Not enough cash');
+    g.borrow(200);
+    expect(g.s.cash).toBe(-300);
+    g.sendOnContract(g.s.workers[0].id);
+    expect(g.s.workers[0].status).toBe('contract');
+  });
+
+  it('restructuring does not wipe a bank loan (no borrow-spend-restructure exploit)', () => {
+    const g = mk(3);
+    g.borrow(1e9);
+    const owed = g.s.loan!.balance;
+    g.s.cash = -100;
+    g.popupAction('restructure');
+    expect(g.s.loan!.balance).toBe(owed);
+    expect(g.loanRoom()).toBe(0);
+  });
+
+  it('insolvency offers a restructuring that clears the debt but caps the stars', () => {
+    const g = mk(0);
+    g.s.cash = -5000;
+    g.s.t = Math.ceil(g.s.t / 1440) * 1440 - 1;
+    let offered = false;
+    for (let k = 0; k < 3 * 1440 && !offered; k += 10) {
+      g.step(10);
+      offered = g.s.pendingPopups.some((p) => p.actions?.some((a) => a.id === 'restructure'));
+      if (!offered) g.s.pendingPopups = [];
+    }
+    expect(offered).toBe(true);
+    g.popupAction('restructure');
+    expect(g.s.cash).toBe(0);
+    expect(g.s.restructured).toBe(true);
+    expect(g.loanRoom()).toBe(0);
+  });
+});

@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ampville</title>
+<meta name="claude:search" content="Ampville is a building and management game that teaches electricity. Players place batteries, solar panels, inverters, fuses and panels on a top-down map, wire positive, negative and ground terminals, dispatch a work crew, and keep paying customers powered through storms and inspections. It plays like a Sims-style tycoon game crossed with a circuit simulator, using real physics and US electrical code rules.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@600;700;800&display=swap" rel="stylesheet">
+</head>
+<body>
+<div id="app">
+  <header id="topbar"></header>
+  <aside id="left"><div id="catalog"></div></aside>
+  <main id="stage">
+    <div id="toolbar"></div>
+    <canvas id="world" aria-label="Game world"></canvas>
+    <div id="hint"></div>
+    <div id="toast" role="status" hidden></div>
+  </main>
+  <aside id="right">
+    <section id="objective"></section>
+    <nav id="tabs" role="tablist"></nav>
+    <section id="panel"></section>
+  </aside>
+</div>
+<div id="tip" hidden></div>
+<div id="modal" class="modal" hidden><div id="modal-box" class="box" role="dialog" aria-modal="true"></div></div>
+<div id="menu" hidden>
+  <div class="poster">
+    <div class="title">
+      <h1>Ampville</h1>
+      <p>Wire it right, keep the lights on, and learn how electricity really works: from one battery and a bulb to a neighbourhood microgrid.</p>
+      <ul class="how">
+        <li><b>Plan</b> parts and wires on the map. Red is +, black is −, green is ground.</li>
+        <li><b>Dispatch</b> your crew to build it. Switch things off and lock them out first.</li>
+        <li><b>Run</b> it. Customers pay while the power is on; storms, inspectors and overloads do not care about your schedule.</li>
+      </ul>
+    </div>
+    <div class="pylon" aria-hidden="true"><svg viewBox="0 0 240 260"><g fill="none" stroke="#1d1d1f" stroke-width="5" stroke-linejoin="round"><path d="M120 10 70 250M120 10l50 240M78 210h84M86 170h68M95 125h50M104 80h32M30 60h180M50 105h140M78 210l76-40M162 210 86 170M86 170l59-45M154 170 95 125M95 125l41-45M145 125l-41-45"/></g><g fill="#ffcf1a" stroke="#1d1d1f" stroke-width="3"><circle cx="34" cy="70" r="7"/><circle cx="206" cy="70" r="7"/><circle cx="54" cy="115" r="7"/><circle cx="186" cy="115" r="7"/></g><path d="M0 70 Q-60 120 -140 110M240 70q60 50 140 40" stroke="#1d1d1f" stroke-width="2" fill="none"/></svg></div>
+  </div>
+  <div id="chapters"></div>
+  <p class="foot">Progress saves in this browser. Physics: nodal circuit solver with wire heating; rules from the US National Electrical Code (NEC) and NFPA 70E.</p>
+</div>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

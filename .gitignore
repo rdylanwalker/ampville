@@ -1,0 +1,8 @@
+node_modules
+dist
+dist-single
+
+# local screenshots and scratch output
+/*.png
+*.log
+.DS_Store
