@@ -477,7 +477,7 @@ const ch3: ChapterDef = {
     {
       id: 'night', title: 'Make it through the night', reward: 250,
       text: 'From 18:00 to 07:00 the Lees need power with the sun down. Keep everything running all night (≤ 10 min of trouble).',
-      hint: 'Overnight load ≈ fridge + lights + TV + inverter idle ≈ 2 kWh. A 24 V 100 Ah bank holds 2.4 kWh, but lead-acid should only use half. More batteries (in parallel pairs) or lithium.',
+      hint: 'Overnight load ≈ fridge + lights + TV + inverter idle ≈ 2.5 kWh. A 24 V 100 Ah bank holds 2.4 kWh, but lead-acid should only use half. More batteries (in parallel pairs) or lithium.',
       concepts: ['battery-capacity', 'inverter-idle', 'depth-of-discharge'],
       done: 'Off-grid design is energy accounting: daily kWh used vs kWh stored vs kWh harvested.',
       track: windowTracker('nt', 18, 7, (g) => (g.s.customers.find((c) => c.id === 'lee')?.quality ?? 0) < 0.95, 10),

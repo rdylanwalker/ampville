@@ -84,7 +84,7 @@ export const PARTS: PartDef[] = [
   {
     id: 'genset7k', name: 'Standby Generator 7 kW (120/240V)', short: 'Generator', category: 'Sources', cost: 4200, w: 4.0, h: 2.4,
     terminals: [T('L1', 'L1', 'line', 2.05, -0.6, { hint: 'Leg 1 (black)' }), T('N', 'N', 'neutral', 2.05, -0.2, { hint: 'Neutral (white)' }), T('L2', 'L2', 'line2', 2.05, 0.2, { hint: 'Leg 2 (red)' }), T('G', '⏚', 'ground', 2.05, 0.6, { hint: 'Frame ground' })],
-    desc: 'A diesel engine spinning an alternator: magnets sweep past copper coils and induce voltage (Faraday). Burns ~0.5 gal/h at half load. Needs service every 100 run-hours. Never indoors (carbon monoxide). Start it through a transfer switch, never straight onto a live bus.',
+    desc: 'A diesel engine spinning an alternator: magnets sweep past copper coils and induce voltage (Faraday). Burns ~0.35 gal/h at half load (~0.55 at full). Needs service every 100 run-hours. Never indoors (carbon monoxide). Start it through a transfer switch, never straight onto a live bus.',
     model: 'genset', params: { pRated: 7000, vAc: 120 }, icon: 'genset', outdoor: 'required', chassis: true,
     specs: [['Rated', '7000 W'], ['Output', '120/240 V split-phase'], ['Fuel', '≈0.15 + 0.06/kW gal/h'], ['Tank', '30 gal'], ['Service', 'every 100 h']],
     jobMin: 180, concept: 'generator-alternator',

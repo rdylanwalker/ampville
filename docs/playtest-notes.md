@@ -83,7 +83,3 @@ larger change:
    - a rule requiring a charge controller between panels and battery (690.72)
 7. **A neutral landed on the G bar** escapes neutral-size checks. It now usually shows up as
    an extra bond, if the panel is also bonded.
-8. **Small numeric mismatches:**
-   - Genset description says ~0.5 gal/h at half load; the model burns 0.36.
-   - The Ch3 night hint says "≈ 2 kWh"; the model uses about 2.5.
-
