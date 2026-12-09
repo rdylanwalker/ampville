@@ -547,3 +547,26 @@ describe('part options (ohms, watts) and rotation', () => {
     expect(g.placeCheck('bulb12', 20, 21.2)).toMatch(/Overlaps/);
   });
 });
+
+describe('objectives while paused', () => {
+  it('passing the final inspection while paused completes the chapter (no resume needed)', () => {
+    const g = mk(0);
+    g.s.objectiveIdx = g.ch.objectives.findIndex((o) => o.id === 'inspect');
+    g.objective!.onStart?.(g);
+    const bat = place(g, 'bat12-50', 4, 5);
+    const fuse = place(g, 'fuse', 7, 4);
+    fuse.st.rating = 5;
+    const bulb = place(g, 'bulb12', 12, 5);
+    wire(g, bat, 'pos', fuse, 'a');
+    wire(g, fuse, 'b', bulb, 'a');
+    wire(g, bulb, 'b', bat, 'neg');
+    build(g);
+    expect(g.inspectNow()).toEqual([]);
+    g.speedIdx = 0; // paused, as a player reading the result would be
+    g.requestInspection();
+    expect(g.s.pendingPopups.some((p) => /passed/.test(p.title))).toBe(true);
+    for (let k = 0; k < 20; k++) g.tick(0.05); // one second of real frames, popup still open
+    expect(g.s.completed).toBe(true);
+    expect(g.s.pendingPopups.some((p) => p.kind === 'chapter')).toBe(true);
+  });
+});

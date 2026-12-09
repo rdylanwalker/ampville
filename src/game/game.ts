@@ -911,14 +911,16 @@ export class Game {
     const blocking = this.s.pendingPopups.length > 0;
     if (!this.speed || blocking) {
       this.sol = this.sim.solve(this.env());
-      return;
+    } else {
+      let dt = Math.min(realDt, 0.1) * this.speed;
+      while (dt > 1e-9) {
+        const h = Math.min(dt, 1.5);
+        this.step(h);
+        dt -= h;
+      }
     }
-    let dt = Math.min(realDt, 0.1) * this.speed;
-    while (dt > 1e-9) {
-      const h = Math.min(dt, 1.5);
-      this.step(h);
-      dt -= h;
-    }
+    // Objectives are checked even while paused or reading a popup: things the player does
+    // with the clock stopped (an inspection, a meter reading, flipping a switch) still count.
     this.objTimer += realDt;
     if (this.objTimer > 0.25) {
       this.objTimer = 0;
