@@ -313,6 +313,58 @@ export function inspect(world: World, sol: Solution | null, opts: { chapter?: nu
     }
   }
 
+  // 2d. Source output conductors carry the source's full output before any breaker sees it, so
+  //     they are sized from the source's rating: inverters 125 % of rated output (NEC 690.8(A),
+  //     705.28), generators 115 % of nameplate (445.13), PV 125 % × 125 % of Isc (690.8(A)(1), (B)).
+  //     Parallel sources add up on a shared conductor; a series string carries one module's current.
+  {
+    const need = new Map<string, { amps: number; why: string; src: string; group: string }>();
+    const addFrom = (c: Comp, t: string, amps: number, why: string, group: string) => {
+      const own = new Set(g.wiresAt(c.id, t).map((w) => w.id));
+      g.walk({ c: c.id, t }, (cc, tt) => (cc.id === c.id ? [] : passThrough(cc, tt)), (cc, _tt, via) => {
+        // A wire ending at another source's terminal is that source's own lead, not ours, unless it
+        // comes straight from our terminal (a series link between modules carries our current).
+        const other = via && cc.id !== c.id && isSourceTerm(cc, _tt);
+        if (other && !own.has(via.id)) return false;
+        if (via) {
+          const k = `${via.id}|${group}`;
+          const prev = need.get(k);
+          need.set(k, { amps: (prev?.amps ?? 0) + amps, why, src: c.id, group });
+        }
+        if (cc.id === c.id || other) return other ? false : undefined;
+        return ['switch', 'bus'].includes(model(cc)) ? undefined : false; // carry on through bus bars and switches
+      });
+    };
+    for (const c of comps) {
+      const p = compPart(c);
+      if (p.model === 'inverter') {
+        const split = !!p.params.split;
+        const a = (p.params.pRated as number) / (split ? 240 : 120) * 1.25;
+        const why = `the ${p.short}'s rated output (${p.params.pRated} W) × 125 %`;
+        for (const t of split ? ['L', 'L2', 'N'] : ['L', 'N']) if (p.terminals.some((x) => x.id === t)) addFrom(c, t, a, why, `${c.id}.${t}`);
+      } else if (p.model === 'genset') {
+        const a = (p.params.pRated as number) / 240 * 1.15;
+        for (const t of ['L1', 'L2', 'N']) addFrom(c, t, a, `the generator's ${p.params.pRated} W nameplate × 115 %`, `${c.id}.${t}`);
+      } else if (p.model === 'pv') {
+        const a = (p.params.isc as number) * 1.5625;
+        for (const t of p.terminals.filter((x) => isHotRole(x.role) || isReturnRole(x.role))) addFrom(c, t.id, a, `the panels' short-circuit current × 156 %`, isHotRole(t.role) ? 'pv+' : 'pv-');
+      }
+    }
+    const worst = new Map<string, { amps: number; why: string; src: string }>();
+    for (const [k, v] of need) {
+      const wid = k.split('|')[0];
+      if ((worst.get(wid)?.amps ?? 0) < v.amps) worst.set(wid, v);
+    }
+    for (const [wid, v] of worst) {
+      const w = g.world.wires.find((x) => x.id === wid);
+      if (!w || flagged.has(w.id)) continue;
+      const amp = gauge(w.gauge).ampacity;
+      if (amp + 1e-9 >= v.amps) continue;
+      flagged.add(w.id);
+      out.push({ id: 'source-wire', ref: 'NEC 690.8 / 705.28 / 445.13', title: 'Wire too small for the source feeding it', detail: `This ${awg(w.gauge)} wire (${amp} A) carries ${v.why} = ${v.amps.toFixed(1)} A before any breaker can protect it. Use a wire rated for at least that.`, fine: 200, wires: [w.id], comps: [v.src], concept: 'wire-gauge-ampacity' });
+    }
+  }
+
   // 3. Switches go in the hot / positive conductor; nothing may open an AC neutral.
   const sideRoles = (c: Comp, t: string) => {
     const roles = new Set<Role>();

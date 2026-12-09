@@ -212,9 +212,18 @@ export class Game {
   scrapValue(w: Wire) {
     return Math.round((w.paid ?? wireCost(w.gauge, w.length)) * (w.damaged ? 0.05 : 0.2) * 100) / 100;
   }
+  /** Other customers only call so often: a few service calls a day, more with a better reputation. */
+  callsLeft() {
+    const max = 2 + Math.floor(this.s.reputation / 40);
+    const used = this.s.flags.callsDay === this.day ? ((this.s.flags.callsUsed as number) || 0) : 0;
+    return Math.max(0, max - used);
+  }
   sendOnContract(id: string) {
     const w = this.s.workers.find((x) => x.id === id);
     if (!w || w.status !== 'idle') return this.toast('Only an idle worker at the truck can take a service call.');
+    if (!this.callsLeft()) return this.toast('No more service calls today: the phone rings again tomorrow. (A better reputation brings more calls.)');
+    if (this.s.flags.callsDay !== this.day) { this.s.flags.callsDay = this.day; this.s.flags.callsUsed = 0; }
+    this.s.flags.callsUsed = ((this.s.flags.callsUsed as number) || 0) + 1;
     w.status = 'contract';
     w.until = this.s.t + CONTRACT_MIN;
     w.onClock = true;
@@ -818,8 +827,10 @@ export class Game {
     if (!v.length && hasSystem) {
       this.s.flags.inspectionPassed = true;
       this.s.stats.inspectionsPassed++;
-      this.s.reputation = Math.min(100, this.s.reputation + 5);
-      this.popup({ kind: 'inspection', title: '✅ Inspection passed', body: ['The inspector signs the permit card. Every rule they check exists because someone, somewhere, got hurt or lost a building.'], concept: 'code-inspection' });
+      // Reputation for a clean inspection: once a day (re-inspecting the same work is not news).
+      const repUp = this.s.flags.repInspDay !== this.day;
+      if (repUp) { this.s.reputation = Math.min(100, this.s.reputation + 5); this.s.flags.repInspDay = this.day; }
+      this.popup({ kind: 'inspection', title: '✅ Inspection passed', body: ['The inspector signs the permit card. Every rule they check exists because someone, somewhere, got hurt or lost a building.', repUp ? 'Reputation +5.' : 'Reputation already rose for an inspection today.'], concept: 'code-inspection' });
     } else {
       this.popup({
         kind: 'inspection', title: v.length ? `❌ Inspection: ${v.length} violation${v.length > 1 ? 's' : ''}` : 'Nothing to inspect yet',
@@ -1205,9 +1216,9 @@ export class Game {
           else dev.st.on = true;
           this.sol = this.sim.solve(env);
           live = this.jobLive(job);
-          this.log(`Someone switched the ${part(dev.part).short} back on while ${w.name} was working!`, 'critical', { compId: dev.id });
+          this.log(`Someone switched the ${part(dev.part).short} ON while ${w.name} was working on its circuit!`, 'critical', { compId: dev.id });
           groupHasBattery();
-          if (live >= 50) return this.liveWork(w, job, live, hasBattery, `The ${part(dev.part).short} was OFF, but not LOCKED. Someone saw it off and turned it back on, re-energizing the circuit under ${w.name}'s hands.`);
+          if (live >= 50) return this.liveWork(w, job, live, hasBattery, `The ${part(dev.part).short} was OFF, but not LOCKED. Someone saw it off, assumed it should be on, and switched it on, energizing the circuit under ${w.name}'s hands. Anything that can feed the circuit gets locked off, even if it has never been on.`);
           return true;
         } else if (!this.s.flags[`unlockWarn`]) {
           this.s.flags.unlockWarn = true;

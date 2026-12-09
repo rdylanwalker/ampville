@@ -1,3 +1,4 @@
+import { part } from '../../../src/engine/parts';
 import { it } from 'vitest';
 import { Game, newState } from '../../../src/game/game';
 import type { Comp } from '../../../src/engine/types';
@@ -7,7 +8,7 @@ function run(g: Game, minutes: number, stepMin = 0.5) {
   for (let t = 0; t < minutes; t += stepMin) { for (const p of g.s.pendingPopups) popups.push(`${p.title} | ${p.body.join(' ').slice(0, 160)}`); g.s.pendingPopups = []; g.step(stepMin); g.checkObjective(); }
   for (const p of g.s.pendingPopups) popups.push(`${p.title} | ${p.body.join(' ').slice(0, 160)}`); g.s.pendingPopups = [];
 }
-function place(g: Game, p: string, x: number, y: number): Comp { const c = g.place(p, x, y); if (typeof c === 'string') { L('PLACE FAIL', p, c, 'cash', g.s.cash.toFixed(0)); throw new Error(c); } return c; }
+function place(g: Game, p: string, x: number, y: number): Comp { let c = g.place(p, x, y); if (c === 'Not enough cash') { g.borrow(Math.ceil(part(p).cost - g.s.cash + 50)); c = g.place(p, x, y); } if (typeof c === 'string') { L('PLACE FAIL', p, c, 'cash', g.s.cash.toFixed(0)); throw new Error(c); } return c; }
 function wire(g: Game, a: Comp, at: string, b: Comp, bt: string, gauge = '14') { const w = g.addWire({ c: a.id, t: at }, { c: b.id, t: bt }, gauge); if (typeof w === 'string') { L('WIRE FAIL', w, 'cash', g.s.cash.toFixed(0)); return null; } return w; }
 function build(g: Game, maxMin = 1500) { g.dispatch(); for (let t = 0; t < maxMin && g.s.jobs.some((j) => j.status !== 'planned'); t += 1) run(g, 1); }
 const st = (g: Game, tag: string) => L(tag, '| day', g.day, 'h', g.hour.toFixed(2), '| cash', g.s.cash.toFixed(0), '| obj', g.objective?.id, '| note', g.s.objectiveNote, '| inj', g.s.stats.injuries, 'fires', g.s.stats.fires);

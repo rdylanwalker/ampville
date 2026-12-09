@@ -623,3 +623,52 @@ describe('neutral-ground bonding jumper drawn as a wire', () => {
     expect(g.inspectNow().find((v) => v.id === 'multi-bond')?.detail).toMatch(/Found 2 bonds/);
   });
 });
+
+describe('source output conductors are sized from the source (NEC 690.8 / 705.28)', () => {
+  it('an inverter feeding its panel through 18 AWG fails; 12 AWG passes', () => {
+    for (const [gz, bad] of [['18', true], ['12', false]] as const) {
+      const g = mk(4);
+      const bat = place(g, 'bat12-100', 3, 5);
+      const inv = place(g, 'inv2000', 8, 5);
+      const pnl = place(g, 'panel120', 13, 5);
+      wire(g, bat, 'pos', inv, 'dcp', '2');
+      wire(g, bat, 'neg', inv, 'dcn', '2');
+      wire(g, inv, 'L', pnl, 'L', gz);
+      wire(g, inv, 'N', pnl, 'N', gz);
+      build(g);
+      expect(g.inspectNow().some((v) => v.id === 'source-wire')).toBe(bad);
+    }
+  });
+  it('parallel panels add up on the shared wire; a series string does not', () => {
+    const g = mk(4);
+    const a = place(g, 'pv200', 6, 4), b = place(g, 'pv200', 13, 4);
+    const bus = place(g, 'bus-pos', 9, 9);
+    const cc = place(g, 'cc-mppt30', 14, 10);
+    wire(g, a, 'pos', bus, 'j', '12');
+    wire(g, b, 'pos', bus, 'j', '12');
+    const shared = wire(g, bus, 'j', cc, 'pvp', '12'); // 2 × 11.2 A × 1.56 = 35 A > 25 A
+    wire(g, a, 'neg', cc, 'pvn', '10');
+    wire(g, b, 'neg', cc, 'pvn', '10');
+    build(g);
+    const v = g.inspectNow().filter((x) => x.id === 'source-wire');
+    expect(v.map((x) => x.wires?.[0])).toEqual([shared.id]);
+    // in series, one module's current flows everywhere: 12 AWG is plenty
+    const s = mk(4);
+    const p1 = place(s, 'pv200', 6, 4), p2 = place(s, 'pv200', 13, 4);
+    const c2 = place(s, 'cc-mppt30', 14, 10);
+    wire(s, p1, 'pos', p2, 'neg', '12');
+    wire(s, p2, 'pos', c2, 'pvp', '12');
+    wire(s, p1, 'neg', c2, 'pvn', '12');
+    build(s);
+    expect(s.inspectNow().some((x) => x.id === 'source-wire')).toBe(false);
+    // ...but even the short link between modules must carry one module's current
+    const t = mk(4);
+    const q1 = place(t, 'pv200', 6, 4), q2 = place(t, 'pv200', 13, 4);
+    const c3 = place(t, 'cc-mppt30', 14, 10);
+    const link = wire(t, q1, 'pos', q2, 'neg', '18');
+    wire(t, q2, 'pos', c3, 'pvp', '12');
+    wire(t, q1, 'neg', c3, 'pvn', '12');
+    build(t);
+    expect(t.inspectNow().filter((x) => x.id === 'source-wire').map((x) => x.wires?.[0])).toEqual([link.id]);
+  });
+});

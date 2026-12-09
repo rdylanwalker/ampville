@@ -432,7 +432,7 @@ const ch3: ChapterDef = {
     {
       id: 'ac', title: 'Make 120 V AC', reward: 150,
       text: 'Battery bank + → Class-T fuse (right at the battery) → lockable disconnect → 24 V inverter DC+. Bank − → inverter DC−. Inverter L → panel LINE, inverter N → panel N bar. Inverters ship switched OFF: once it is built, select it and switch it ON. Check the bus reads ~120 V.',
-      hint: 'Use heavy cable on the DC side: 2000 W ÷ 24 V ≈ 90 A ×1.25 ≈ 110 A. 2 AWG (115 A) with the Class-T fuse set to 125 A (the next standard size up is allowed, NEC 240.4(B)), or 1/0 for headroom. A 12 V inverter on a 24 V bank will be destroyed.',
+      hint: 'Use heavy cable on the DC side: 2000 W ÷ 24 V ≈ 90 A ×1.25 ≈ 110 A. 2 AWG (115 A) with the Class-T fuse set to 125 A (the next standard size up is allowed, NEC 240.4(B)), or 1/0 for headroom. A 12 V inverter on a 24 V bank will be destroyed. AC side: the inverter can push 2000 W ÷ 120 V × 125 % ≈ 21 A into its L and N wires before any breaker, so run 12 AWG or bigger to the panel.',
       concepts: ['dc-vs-ac', 'inverter', 'rms'],
       done: 'Inside the inverter, transistors flip the DC back and forth 60 times a second and a transformer steps it up: 120 V RMS AC, the same as a wall outlet.',
       check: (g) => {
@@ -567,7 +567,7 @@ const ch4: ChapterDef = {
     {
       id: 'solar', title: 'Add a solar array', reward: 500,
       text: 'The battery alone will not last the night once more homes are connected. Install 400 W panels in the yard, strings of two in series, into the 60 A MPPT controller (max 150 V input!) charging the 48 V battery. Reach 10 A of charging.',
-      hint: 'Three 49.5 V panels in series = 148.5 V at 25 °C… ≈164 V on a freezing morning. That destroys a 150 V controller. Two per string; add strings in parallel.',
+      hint: 'Three 49.5 V panels in series = 148.5 V at 25 °C… ≈169 V on a freezing morning (the inspector uses NEC Table 690.7(A): × 1.14). That destroys a 150 V controller. Two per string; add strings in parallel. Wire size: each string carries its short-circuit current × 156 % ≈ 16 A; where two strings share a wire to the controller it is ≈ 33 A, so use 10 AWG there.',
       concepts: ['pv-cold-voltage', 'mppt-vs-pwm'],
       done: 'Every kWh from the sun is a kWh you did not buy as diesel.',
       check: (g) => {
