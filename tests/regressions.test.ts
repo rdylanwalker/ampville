@@ -672,3 +672,48 @@ describe('source output conductors are sized from the source (NEC 690.8 / 705.28
     expect(t.inspectNow().filter((x) => x.id === 'source-wire').map((x) => x.wires?.[0])).toEqual([link.id]);
   });
 });
+
+describe('battery disconnect must isolate the inverter (NEC 706.15)', () => {
+  const rig = (withDisc: boolean) => {
+    const g = mk(4);
+    const bat = place(g, 'bat12-100', 3, 5);
+    const ft = place(g, 'fuse-t', 6, 4);
+    ft.st.rating = 250;
+    const bus = place(g, 'bus-pos', 9, 4);
+    const inv = place(g, 'inv2000', 15, 5);
+    const br = place(g, 'breaker-dc', 10, 8);
+    br.st.rating = 10;
+    const bar = place(g, 'lightbar12', 13, 9);
+    wire(g, bat, 'pos', ft, 'a', '4/0');
+    wire(g, ft, 'b', bus, 'j', '4/0');
+    if (withDisc) {
+      const d = place(g, 'disconnect', 12, 4);
+      d.st.opts = { iMax: 250 };
+      wire(g, bus, 'j', d, 'a', '4/0');
+      wire(g, d, 'b', inv, 'dcp', '4/0');
+    } else wire(g, bus, 'j', inv, 'dcp', '4/0');
+    wire(g, bat, 'neg', inv, 'dcn', '4/0');
+    wire(g, bus, 'j', br, 'a', '14'); // a small branch breaker on the same bus
+    wire(g, br, 'b', bar, 'pos', '14');
+    wire(g, bar, 'neg', bat, 'neg', '14');
+    build(g);
+    return g.inspectNow().some((v) => v.id === 'ess-disc');
+  };
+  it('a breaker on a side branch does not count', () => expect(rig(false)).toBe(true));
+  it('a disconnect in series with the inverter does', () => expect(rig(true)).toBe(false));
+});
+
+describe('hot conductors land only on hot terminals', () => {
+  it('flags an inverter hot wired to the panel N bar', () => {
+    const g = mk(4);
+    const bat = place(g, 'bat12-100', 3, 5);
+    const inv = place(g, 'inv2000', 8, 5);
+    const pnl = place(g, 'panel120', 13, 5);
+    wire(g, bat, 'pos', inv, 'dcp', '2');
+    wire(g, bat, 'neg', inv, 'dcn', '2');
+    wire(g, inv, 'L', pnl, 'N', '12'); // swapped
+    wire(g, inv, 'N', pnl, 'L', '12');
+    build(g);
+    expect(g.inspectNow().some((v) => v.id === 'hot-to-neutral')).toBe(true);
+  });
+});

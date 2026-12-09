@@ -595,12 +595,40 @@ export function inspect(world: World, sol: Solution | null, opts: { chapter?: nu
   for (const c of comps) {
     const p = part(c.part);
     if (p.model === 'inverter' && (opts.chapter ?? 0) >= 3) {
-      let ok = false;
-      g.walk({ c: c.id, t: 'dcp' }, (x, t) => (['fuse', 'breaker', 'switch', 'bus'].includes(model(x)) ? part(x.part).terminals.map((q) => q.id).filter((q) => q !== t) : []), (x) => {
-        if (['breaker'].includes(model(x)) || x.part === 'disconnect') ok = true;
-      });
+      // The disconnect must actually isolate the inverter: with it open, no battery may still reach DC+.
+      const reachBattery = (open?: string) => {
+        let hit = false;
+        const cands: string[] = [];
+        g.walk({ c: c.id, t: 'dcp' }, (x, t) => (x.id !== open && ['fuse', 'breaker', 'switch', 'bus'].includes(model(x)) ? part(x.part).terminals.map((q) => q.id).filter((q) => q !== t) : []), (x) => {
+          if (model(x) === 'battery') hit = true;
+          if (x.id !== open && (model(x) === 'breaker' || x.part === 'disconnect')) cands.push(x.id);
+        });
+        return { hit, cands: [...new Set(cands)] };
+      };
+      const all = reachBattery();
+      const ok = !all.hit || all.cands.some((id) => !reachBattery(id).hit);
       if (!ok && g.wiresAt(c.id, 'dcp').length) out.push({ id: 'ess-disc', ref: 'NEC 706.15 / 480.7', title: 'No battery disconnect', detail: 'There must be a lockable disconnect (or DC breaker) between the battery and the inverter so it can be safely isolated for service.', fine: 150, comps: [c.id], concept: 'lockout-tagout' });
     }
+  }
+
+  // 8b. A hot conductor may only land on a hot terminal (NEC 200.11, 250.24(A)(5), 250.142(B)).
+  for (const w of g.world.wires) {
+    const ca = g.comps.get(w.a.c), cb = g.comps.get(w.b.c);
+    if (!ca || !cb || !g.world.wires.includes(w)) continue;
+    if (!g.wiresAt(w.a.c, w.a.t).includes(w)) continue; // not built
+    const ra = roleOf(ca, w.a.t), rb = roleOf(cb, w.b.t);
+    const hot = (r?: Role) => r === 'line' || r === 'line2';
+    const bad = (hot(ra) && (rb === 'neutral' || rb === 'ground')) || (hot(rb) && (ra === 'neutral' || ra === 'ground'));
+    if (!bad) continue;
+    const h = hot(ra) ? { c: ca, t: w.a.t } : { c: cb, t: w.b.t };
+    const o = hot(ra) ? { c: cb, t: w.b.t, r: rb } : { c: ca, t: w.a.t, r: ra };
+    out.push({ id: 'hot-to-neutral', ref: 'NEC 200.11 / 250.142(B)', title: o.r === 'ground' ? 'Hot wire landed on a ground terminal' : 'Hot wire landed on a neutral terminal', detail: `A wire joins the ${short(h.c)}'s hot ${h.t} to the ${short(o.c)}'s ${o.r} terminal ${o.t}. ${o.r === 'ground' ? 'That is a dead short through the safety ground — or a live metal case.' : 'Neutral terminals expect ~0 V; a hot there puts the wrong voltage on everything that trusts the neutral (and on 240 V service, 240 V across 120 V loads).'} Hots go to hot terminals (L, L1, L2, branch breakers).`, fine: 250, wires: [w.id], comps: [h.c.id, o.c.id], concept: 'distribution-voltage' });
+  }
+  // 8c. A generator must connect its neutral: without it, 120 V loads see a floating, unbalanced
+  //     voltage the moment it takes over (NEC 250.30 / 702).
+  for (const c of comps) {
+    if (model(c) !== 'genset') continue;
+    if ((g.wiresAt(c.id, 'L1').length || g.wiresAt(c.id, 'L2').length) && !g.wiresAt(c.id, 'N').length) out.push({ id: 'gen-neutral', ref: 'NEC 250.30 / 702', title: 'Generator neutral not connected', detail: 'Its L1 and L2 are wired but its N terminal is not. When it takes over, the 120 V loads on each leg share one floating return: the lightly loaded leg rises toward 240 V and burns out whatever is on it. Run the neutral to the panel N bar.', fine: 250, comps: [c.id], concept: 'distribution-voltage' });
   }
 
   // 9. AC appliances on DC, DC devices on AC.
