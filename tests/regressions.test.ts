@@ -2,7 +2,7 @@
 // plus the money-recovery features (sell-back, loans, service calls, insolvency).
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Comp } from '../src/engine/types';
-import { CONTRACT_MIN, CONTRACT_PAY, Game, newState } from '../src/game/game';
+import { CONTRACT_MIN, CONTRACT_PAY, Game, newState, wirePos } from '../src/game/game';
 
 beforeEach(() => {
   vi.spyOn(Math, 'random').mockReturnValue(0.999);
@@ -485,5 +485,65 @@ describe('part tags and labels', () => {
     const tags = g.world.comps.map((c) => c.tag);
     expect(tags.every(Boolean)).toBe(true);
     expect(new Set(tags).size).toBe(tags.length);
+  });
+});
+
+describe('part options (ohms, watts) and rotation', () => {
+  it('a resistor value chosen in the panel changes the physics and the price', () => {
+    const g = mk(4);
+    const bat = place(g, 'bat12-50', 10, 10);
+    const r = place(g, 'r470', 16, 10);
+    const c0 = g.s.cash;
+    g.setOption(r.id, 'r', 47);
+    g.setOption(r.id, 'pMax', 5);
+    expect(g.s.cash).toBeLessThanOrEqual(c0); // sandbox: free, but never refunds money
+    wire(g, bat, 'pos', r, 'a');
+    wire(g, r, 'b', bat, 'neg');
+    build(g);
+    run(g, 1);
+    const i = Math.abs(g.reading(r.id)!.i);
+    expect(i).toBeGreaterThan(0.2);
+    expect(i).toBeLessThan(0.3); // ≈ 12.6 V / 47 Ω
+    expect(r.st.damaged).toBeFalsy(); // 3.4 W on a 5 W part
+  });
+
+  it('changing a built part\'s value is a paid swap job, applied when the crew finishes', () => {
+    const g = mk(1);
+    const bulb = g.ofModel('load').find((c) => c.part === 'bulb12')!;
+    const c0 = g.s.cash;
+    g.setOption(bulb.id, 'p', 21);
+    expect(g.s.cash).toBe(c0 - 5);
+    expect(bulb.st.nextOpts).toEqual({ p: 21 });
+    // cancel refunds and clears the pending value
+    g.cancelJob(g.plannedJobs()[0].id);
+    expect(g.s.cash).toBe(c0);
+    expect(bulb.st.nextOpts).toBeUndefined();
+    g.setOption(bulb.id, 'p', 21);
+    build(g);
+    expect(bulb.st.opts).toEqual({ p: 21 });
+  });
+
+  it('rotating a planned part moves its leads and reprices its wires', () => {
+    const g = mk(4);
+    const bat = place(g, 'bat12-50', 10, 10);
+    const bulb = place(g, 'bulb12', 20, 10);
+    const w = wire(g, bat, 'pos', bulb, 'a');
+    const before = wirePos(g.world, { c: bulb.id, t: 'a' });
+    expect(g.rotate(bulb.id)).toBeNull();
+    const after = wirePos(g.world, { c: bulb.id, t: 'a' });
+    expect(after).not.toEqual(before);
+    expect(w.length).toBe(g.wireLength(w.a, w.b));
+    for (let k = 0; k < 3; k++) g.rotate(bulb.id);
+    expect(wirePos(g.world, { c: bulb.id, t: 'a' })).toEqual(before); // four turns = back home
+    build(g);
+    expect(g.rotate(bulb.id)).toMatch(/Built parts/);
+  });
+
+  it('a rotated part uses its turned footprint for placement', () => {
+    const g = mk(4);
+    const bar = place(g, 'lightbar12', 20, 20, ); // 2.0 × 0.5 ft
+    expect(g.placeCheck('bulb12', 20, 21.2)).toBeNull(); // clear of the flat bar
+    g.rotate(bar.id); // now 0.5 × 2.0: it reaches down to y = 21
+    expect(g.placeCheck('bulb12', 20, 21.2)).toMatch(/Overlaps/);
   });
 });

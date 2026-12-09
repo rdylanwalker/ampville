@@ -209,8 +209,8 @@ const ch1: ChapterDef = {
     },
     {
       id: 'led', title: 'Add a power-indicator LED', reward: 60,
-      text: 'Add a red LED that glows when the switch is on. LEDs are diodes: current flows only from + (anode) to − (cathode). And they need a series resistor — choose among 47 Ω, 470 Ω and 4.7 kΩ.',
-      hint: 'Resistor = (12 V − 2 V) ÷ 0.020 A = 500 Ω. Nearest is 470 Ω. Too small → LED (or resistor) burns. Too big → barely glows. Backwards → stays dark.',
+      text: 'Add a red LED that glows when the switch is on. LEDs are diodes: current flows only from + (anode) to − (cathode). And they need a series resistor: place a Resistor, then select it and pick its resistance (and wattage) in the panel, just like a fuse\'s amp rating.',
+      hint: 'Resistor = (12 V − 2 V) ÷ 0.020 A = 500 Ω. Nearest is 470 Ω. Too small → LED (or resistor) burns. Too big → barely glows. Backwards → stays dark. Wattage: P = I² × R = 0.02² × 470 ≈ 0.19 W, so a ¼ W resistor is enough.',
       concepts: ['diodes-leds', 'current-limiting', 'power-rating', 'polarity'],
       done: 'The resistor sets the current; the LED sets ~2 V. Polarity matters for diodes, batteries, chargers and inverters — get it wrong and things either refuse to work or die.',
       check: (g) => {

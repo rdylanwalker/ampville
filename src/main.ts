@@ -1,5 +1,5 @@
 import './styles.css';
-import { part } from './engine/parts';
+import { footprint, part, rotOffset } from './engine/parts';
 import { CHAPTERS } from './game/chapters';
 import { Game, loadProgress, newState, wirePos } from './game/game';
 import type { GameState } from './game/types';
@@ -111,7 +111,7 @@ function setTool(t: string, partId?: string) {
   ov.wireStart = undefined;
   ov.probes = [];
   host.meterText = undefined;
-  ov.ghost = t === 'place' && partId ? { part: partId, x: 0, y: 0, ok: false } : undefined;
+  ov.ghost = t === 'place' && partId ? { part: partId, x: 0, y: 0, ok: false, rot: 0 } : undefined;
   canvas.dataset.tool = t;
   needFull = true;
 }
@@ -132,19 +132,21 @@ function hitTest(px: number, py: number): Hover {
     let bd = Math.max(8, renderer.termRadius() + 5);
     for (const c of comps) {
       const P = part(c.part);
+      const F = footprint(c);
       for (const t of P.terminals) {
         if (P.model === 'bus') {
-          if (Math.abs(p.x - c.x) <= P.w / 2 + 4 / s && Math.abs(p.y - c.y) <= P.h / 2 + 4 / s) return { term: { c: c.id, t: t.id }, comp: c.id };
+          if (Math.abs(p.x - c.x) <= F.w / 2 + 4 / s && Math.abs(p.y - c.y) <= F.h / 2 + 4 / s) return { term: { c: c.id, t: t.id }, comp: c.id };
           continue;
         }
-        const d = Math.hypot(renderer.sx(c.x + t.dx) - px, renderer.sy(c.y + t.dy) - py);
+        const o = rotOffset(t.dx, t.dy, c.rot);
+        const d = Math.hypot(renderer.sx(c.x + o.dx) - px, renderer.sy(c.y + o.dy) - py);
         if (d < bd) { bd = d; best = { c: c.id, t: t.id }; }
       }
     }
     if (best) return { term: best, comp: best.c };
   }
   for (const c of comps) {
-    const P = part(c.part);
+    const P = footprint(c);
     const pad = Math.max(0, 6 / s);
     if (Math.abs(p.x - c.x) <= P.w / 2 + pad && Math.abs(p.y - c.y) <= P.h / 2 + pad) return { comp: c.id };
   }
@@ -179,7 +181,7 @@ canvas.addEventListener('pointerdown', (e) => {
   }
   const g = game;
   if (ov.tool === 'place' && ov.ghost) {
-    const res = g.place(ov.ghost.part, ov.ghost.x, ov.ghost.y);
+    const res = g.place(ov.ghost.part, ov.ghost.x, ov.ghost.y, ov.ghost.rot);
     if (typeof res === 'string') g.toast(res);
     else if (!e.shiftKey) { setTool('select'); select({ comp: res.id }); } // Shift-click keeps placing
     return;
@@ -260,7 +262,7 @@ canvas.addEventListener('pointermove', (e) => {
   if (ov.ghost) {
     ov.ghost.x = snap(w.x);
     ov.ghost.y = snap(w.y);
-    ov.ghost.ok = !game.placeCheck(ov.ghost.part, ov.ghost.x, ov.ghost.y);
+    ov.ghost.ok = !game.placeCheck(ov.ghost.part, ov.ghost.x, ov.ghost.y, undefined, ov.ghost.rot);
   }
   tooltip(e.clientX, e.clientY);
 });
@@ -319,6 +321,11 @@ window.addEventListener('keydown', (e) => {
   const map: Record<string, string> = { v: 'select', w: 'wire', m: 'meter', l: 'lock', x: 'delete' };
   if (map[k]) setTool(map[k]);
   else if (k === 'escape') { setTool('select'); select(undefined); }
+  else if (k === 'r') {
+    // R turns the part you are about to place, or the selected planned part.
+    if (ov.ghost) { ov.ghost.rot = ((ov.ghost.rot ?? 0) + 1) % 4; ov.ghost.ok = !game.placeCheck(ov.ghost.part, ov.ghost.x, ov.ghost.y, undefined, ov.ghost.rot); }
+    else if (ov.sel?.comp) { const err = game.rotate(ov.sel.comp); if (err) game.toast(err); }
+  }
   else if (k === 't') ov.thermal = !ov.thermal;
   else if (k === 'f') ov.flow = !ov.flow;
   else if (k === ' ') { game.speedIdx = game.speedIdx ? 0 : 1; e.preventDefault(); }

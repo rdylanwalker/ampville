@@ -4,7 +4,7 @@
 import { liveVoltage, resetScratch, solveWorld, tkey, type Solution } from '../engine/circuit';
 import { advise, inspect, type Violation } from '../engine/code';
 import { initState, type SimEvent } from '../engine/models';
-import { part, termDef } from '../engine/parts';
+import { compPart, footprint, part, termDef, termOffset } from '../engine/parts';
 import { Simulator } from '../engine/sim';
 import type { Comp, Env, TermRef, Wire, World } from '../engine/types';
 import { gauge, wireCost } from '../engine/wire';
@@ -42,7 +42,7 @@ const NAMES = ['Sam Ortiz', 'Priya Natarajan', 'Dev Okafor', 'Lena Kowalski', 'M
 
 export function wirePos(world: World, ref: TermRef) {
   const c = world.comps.find((x) => x.id === ref.c);
-  const t = c ? termDef(c.part, ref.t) : undefined;
+  const t = c ? termOffset(c, ref.t) : undefined;
   if (!c || !t) return { x: 0, y: 0 };
   return { x: c.x + t.dx, y: c.y + t.dy };
 }
@@ -203,7 +203,7 @@ export class Game {
   }
   /** What a buyer pays for used equipment. */
   resaleValue(c: Comp) {
-    const p = part(c.part);
+    const p = compPart(c);
     if (c.fixed) return 0;
     if (c.st.damaged) return Math.round(p.cost * 0.05);
     const health = p.model === 'battery' ? (c.st.health ?? 1) : 1;
@@ -257,25 +257,26 @@ export class Game {
   newId(prefix: string) {
     return `${prefix}${this.world.nextId++}`;
   }
-  placeCheck(partId: string, x: number, y: number, ignoreId?: string): string | null {
-    const p = part(partId);
+  placeCheck(partId: string, x: number, y: number, ignoreId?: string, rot = 0): string | null {
+    const p = { ...part(partId), ...footprint({ part: partId, rot }) };
     const W = this.ch.world;
     if (x - p.w / 2 < 0 || y - p.h / 2 < 0 || x + p.w / 2 > W.w || y + p.h / 2 > W.h) return 'Outside the property';
     if (p.outdoor === 'required' && this.isIndoor(x, y)) return `${p.short} must be outdoors`;
     for (const c of this.world.comps) {
       if (c.id === ignoreId) continue;
-      const q = part(c.part);
+      const q = footprint(c);
       if (Math.abs(c.x - x) < (p.w + q.w) / 2 + 0.1 && Math.abs(c.y - y) < (p.h + q.h) / 2 + 0.1) return 'Overlaps another component';
     }
     return null;
   }
-  place(partId: string, x: number, y: number): Comp | string {
+  place(partId: string, x: number, y: number, rot = 0): Comp | string {
     const p = part(partId);
     if (!this.canUse(partId)) return 'Not available';
     if (this.s.cash < p.cost && !this.s.sandbox) return 'Not enough cash';
-    const err = this.placeCheck(partId, x, y);
+    const err = this.placeCheck(partId, x, y, undefined, rot);
     if (err) return err;
     const c: Comp = { id: this.newId('c'), part: partId, x, y, built: false, paidDay: this.day, st: initState(p) };
+    if (rot % 4) c.rot = rot % 4;
     this.assignTag(c, this.world.comps);
     this.world.comps.push(c);
     this.book('Materials', -p.cost);
@@ -283,18 +284,27 @@ export class Game {
     this.changed();
     return c;
   }
-  movePlanned(id: string, x: number, y: number): string | null {
+  /** Turn a planned part a quarter turn clockwise: its leads move with it. */
+  rotate(id: string): string | null {
+    const c = this.comp(id);
+    if (!c) return null;
+    if (c.built) return 'Built parts cannot be turned in place. Rotate parts while they are still planned (blue), or remove and re-plan this one.';
+    return this.movePlanned(id, c.x, c.y, ((c.rot ?? 0) + 1) % 4);
+  }
+  movePlanned(id: string, x: number, y: number, rot?: number): string | null {
     const c = this.comp(id);
     if (!c || c.built) return 'Only planned (not yet built) parts can be moved';
-    const err = this.placeCheck(c.part, x, y, id);
+    const nrot = rot ?? c.rot ?? 0;
+    const err = this.placeCheck(c.part, x, y, id, nrot);
     if (err) return err;
     // A longer (or shorter) planned wire costs more (or less): settle the difference.
-    const ox = c.x, oy = c.y;
+    const ox = c.x, oy = c.y, orot = c.rot;
     c.x = x;
     c.y = y;
+    if (nrot) c.rot = nrot; else delete c.rot;
     const ws = this.world.wires.filter((w) => !w.built && (w.a.c === id || w.b.c === id));
     const diff = ws.reduce((a, w) => a + wireCost(w.gauge, this.wireLength(w.a, w.b)) - (w.paid ?? wireCost(w.gauge, w.length)), 0);
-    if (diff > 0 && this.s.cash < diff && !this.s.sandbox) { c.x = ox; c.y = oy; return 'Not enough cash for the longer wires'; }
+    if (diff > 0 && this.s.cash < diff && !this.s.sandbox) { c.x = ox; c.y = oy; c.rot = orot; return 'Not enough cash for the longer wires'; }
     for (const w of this.world.wires) if (w.a.c === id || w.b.c === id) {
       w.length = this.wireLength(w.a, w.b);
       if (!w.built) w.paid = wireCost(w.gauge, w.length);
@@ -341,7 +351,7 @@ export class Game {
       if (!c || c.fixed) return;
       const p = part(c.part);
       if (!c.built) {
-        this.book('Materials', p.cost, c.paidDay);
+        this.book('Materials', compPart(c).cost, c.paidDay);
         const ws = this.world.wires.filter((w) => w.a.c === c.id || w.b.c === c.id);
         for (const w of ws) this.remove({ wireId: w.id });
         this.world.comps.splice(this.world.comps.indexOf(c), 1);
@@ -557,6 +567,32 @@ export class Game {
       } else b.rating = patch.rating;
     }
     this.changed();
+  }
+  /** Choose a value for one of a part's options (resistance, wattage ...). Same rules as a fuse rating:
+   *  free to change while planned (price difference settled); a paid swap job once built. */
+  setOption(id: string, key: string, v: number) {
+    const c = this.comp(id);
+    if (!c) return;
+    const opt = part(c.part).options?.find((o) => o.key === key);
+    if (!opt || !opt.values.includes(v)) return;
+    const cur = { ...(c.st.opts ?? {}) };
+    if ((cur[key] ?? part(c.part).params[key]) === v && !c.st.nextOpts) return;
+    const next = { ...cur, [key]: v };
+    const newCost = compPart({ part: c.part, st: { opts: next } }).cost;
+    if (!c.built) {
+      const diff = newCost - compPart(c).cost;
+      if (diff > 0 && !this.afford(diff)) return;
+      if (diff) this.book('Materials', -diff, c.paidDay);
+      c.st.opts = next;
+      this.changed();
+      return;
+    }
+    // Built: one pending swap at a time; a new choice replaces the old order.
+    this.s.jobs.filter((j) => j.compId === id && j.stKey === 'nextOpts' && this.jobEditable(j)).forEach((j) => this.cancelJob(j.id));
+    if ((c.st.opts?.[key] ?? part(c.part).params[key]) === v) return; // back to what is installed: nothing to do
+    if (!this.afford(newCost)) return;
+    c.st.nextOpts = next;
+    this.addJob('replace', { compId: id }, Math.max(5, part(c.part).jobMin), `Swap to ${compPart({ part: c.part, st: { opts: next } }).short}`, { cat: 'Materials', cost: newCost, stKey: 'nextOpts' });
   }
   setMain(id: string, closed: boolean) {
     const c = this.comp(id);
@@ -1282,6 +1318,7 @@ export class Game {
         }
         if (st.nextRating !== undefined) { c.st.rating = st.nextRating as number; c.st.blown = false; c.st.heat = 0; delete st.nextRating; }
         if (st.nextBond !== undefined) { c.st.bonded = st.nextBond as boolean; delete st.nextBond; }
+        if (c.st.nextOpts) { c.st.opts = c.st.nextOpts; delete c.st.nextOpts; c.st.damaged = null; resetScratch(this.world, c.id); }
         for (let k = 0; k < 4; k++) if (st[`nextBr${k}`] !== undefined && c.st.breakers?.[k]) { c.st.breakers[k].rating = st[`nextBr${k}`] as number; delete st[`nextBr${k}`]; }
         break;
       }

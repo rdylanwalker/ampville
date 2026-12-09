@@ -66,12 +66,27 @@ export interface PartDef {
   chassis?: boolean;
   ratings?: number[];
   defaultRating?: number;
+  /** Values the player can choose for this part, like a fuse rating (resistance, wattage ...). */
+  options?: PartOption[];
+  /** Name and short label for the chosen option values. */
+  variant?: (params: Record<string, number | string | boolean>) => { name: string; short: string; specs?: [string, string][] };
   specs: [string, string][];
   jobMin: number;
   /** Cost to unlock in the parts catalog (paid once). */
   unlockCost?: number;
   concept?: string;
   hidden?: boolean;
+}
+
+export interface PartOption {
+  /** params key it overrides */
+  key: string;
+  label: string;
+  values: number[];
+  fmt: (v: number) => string;
+  /** Part price for each value (same order as values), when the choice changes the price. */
+  costs?: number[];
+  help?: string;
 }
 
 export interface TermRef {
@@ -87,6 +102,10 @@ export interface BreakerState {
 }
 
 export interface CompState {
+  /** Chosen values for a part's options (e.g. a resistor's ohms and watts). */
+  opts?: Record<string, number>;
+  /** Option values a pending swap job will install. */
+  nextOpts?: Record<string, number>;
   on?: boolean;
   locked?: boolean;
   rating?: number;
@@ -138,6 +157,8 @@ export interface Comp {
   part: string;
   x: number;
   y: number;
+  /** Quarter turns clockwise (0-3). Rotating moves where the leads are. */
+  rot?: number;
   built: boolean;
   /** A removal work order is pending. */
   removing?: boolean;

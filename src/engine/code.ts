@@ -2,7 +2,7 @@
 // plus an efficiency advisor that finds waste.
 
 import { tkey, type Solution } from './circuit';
-import { part } from './parts';
+import { compPart, part } from './parts';
 import type { Comp, Role, Wire, World } from './types';
 import { gauge } from './wire';
 
@@ -303,7 +303,7 @@ export function inspect(world: World, sol: Solution | null, opts: { chapter?: nu
   // 2c. Continuous loads (heaters, always-on loads): the breaker must be ≥ 125 % of the load.
   const contDone = new Set<string>();
   for (const f of feeds.values()) {
-    const p = part(f.c.part);
+    const p = compPart(f.c);
     if (p.model !== 'load' || contDone.has(f.c.id)) continue;
     if (!(p.params.kind === 'heater' || p.params.sched === 'always')) continue;
     const amps = (p.params.p as number) / (p.params.vNom as number);

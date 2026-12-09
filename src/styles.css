@@ -277,3 +277,8 @@ b.verb { margin-right: 4px; background: #5b6b7a; color: #fff; }
 b.v-install, b.v-wire { background: #1f6fb2; }
 b.v-remove { background: #e8251a; }
 b.v-swap, b.v-repair, b.v-fix { background: #b57d00; }
+
+/* unified value chooser (fuse amps, resistor ohms, bulb watts ...) */
+.choice { display: grid; gap: 2px; }
+.choice small { font-size: 12px; }
+.choice small.pending { color: #9a6a00; font-weight: 700; }

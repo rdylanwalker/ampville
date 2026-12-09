@@ -1,7 +1,7 @@
 // DOM HUD: top bar, parts catalog, objective card, tabbed side panel,
 // modals (popups, dispatch briefing, concept cards) and toasts.
 
-import { PARTS, part, termDef } from '../engine/parts';
+import { PARTS, compPart, part, termDef } from '../engine/parts';
 import type { Comp, PartDef, Wire } from '../engine/types';
 import { GAUGES, gauge } from '../engine/wire';
 import { CONCEPTS, concept, type Concept } from '../game/concepts';
@@ -243,9 +243,18 @@ export class Hud {
         <li><i class="dash"></i>Blue dashed: planned, not built yet</li></ul>`;
   }
 
+  /** One chooser for any value a part can be ordered in: fuse/breaker amps, ohms, watts ... */
+  choice(c: Comp, o: { label: string; attr: string; values: number[]; current: number | undefined; fmt: (v: number) => string; pending?: number; price?: (v: number) => number; help?: string }) {
+    const opts = o.values.map((v) => `<option value="${v}" ${v === (o.pending ?? o.current) ? 'selected' : ''}>${esc(o.fmt(v))}${o.price ? ` · ${fmtMoney(o.price(v))}` : ''}</option>`).join('');
+    const note = o.pending !== undefined && o.pending !== o.current
+      ? `<small class="pending">Installed: ${esc(o.fmt(o.current ?? 0))} → swap to ${esc(o.fmt(o.pending))} ordered</small>`
+      : c.built ? '<small>Changing it creates a paid swap job for the crew.</small>' : '<small>Planned: change it freely (price difference is settled).</small>';
+    return `<div class="choice"><label>${esc(o.label)} <select ${o.attr}>${opts}</select></label>${note}${o.help ? `<small class="muted">${esc(o.help)}</small>` : ''}</div>`;
+  }
+
   compPanel(c: Comp) {
     const g = this.g;
-    const p = part(c.part);
+    const p = compPart(c);
     const r = g.reading(c.id);
     const m = p.model;
     const st = c.st;
@@ -257,7 +266,7 @@ export class Hud {
       for (const [k, v] of Object.entries(r.extra)) rows.push(extraRow(k, v));
     }
     const ctl: string[] = [];
-    if (!c.built) ctl.push(`<button data-act="remove">Cancel (refund ${fmtMoney(p.cost)})</button>`);
+    if (!c.built) ctl.push(`<button data-act="rotate" title="Turn it a quarter turn so its leads face another way (key R)">Rotate ⟳</button>`, `<button data-act="remove">Cancel (refund ${fmtMoney(p.cost)})</button>`);
     else {
       const locked = !!st.locked;
       if (['switch', 'inverter'].includes(m) || (m === 'breaker' && !st.blown)) ctl.push(`<button class="${st.on === false ? 'primary' : ''}" data-act="toggle" ${locked ? 'disabled' : ''}>${st.on === false ? 'Switch ON' : 'Switch OFF'}</button>`);
@@ -275,7 +284,14 @@ export class Hud {
     }
     let settings = '';
     if (p.ratings && (m === 'fuse' || m === 'breaker')) {
-      settings += `<label>Rating <select id="rating">${p.ratings.map((x) => `<option ${x === st.rating ? 'selected' : ''} value="${x}">${x} A</option>`).join('')}</select></label>${c.built ? '<small>Changing a built device creates a swap job.</small>' : ''}`;
+      const nr = (st as Record<string, unknown>).nextRating as number | undefined;
+      settings += this.choice(c, { label: 'Rating', attr: 'id="rating"', values: p.ratings, current: st.rating, pending: nr, fmt: (v) => `${v} A`, help: 'The current at which it opens. Pick it for the WIRE it protects, not the load.' });
+    }
+    for (const o of p.options ?? []) {
+      const cur = (st.opts?.[o.key] ?? part(c.part).params[o.key]) as number;
+      const pend = st.nextOpts?.[o.key];
+      const price = o.costs ? (v: number) => o.costs![o.values.indexOf(v)] : undefined;
+      settings += this.choice(c, { label: o.label, attr: `data-opt="${o.key}"`, values: o.values, current: cur, pending: pend, fmt: o.fmt, price, help: o.help });
     }
     if (m === 'panel120' || m === 'dist240') {
       const rs = p.ratings ?? [15, 20, 30];
@@ -548,6 +564,7 @@ export class Hud {
     switch (d.act) {
       case 'toggle': return id && g.toggle(id);
       case 'lock': return id && g.toggleLock(id);
+      case 'rotate': { const err = id && g.rotate(id); if (err) g.toast(err); return; }
       case 'pull': return id && g.pullFuse(id);
       case 'replace': return id && g.orderReplace(id);
       case 'refuel': return id && g.orderRefuel(id);
@@ -576,6 +593,7 @@ export class Hud {
     if (!id) return;
     if (t.id === 'label') { g.setLabel(id, t.value); (t as HTMLInputElement).blur(); return this.renderTab(true); }
     if (t.id === 'rating') return g.setRating(id, +t.value);
+    if ((t as HTMLElement).dataset.opt) return g.setOption(id, (t as HTMLElement).dataset.opt!, +t.value);
     if (t.id === 'bonded') return g.setBonded(id, (t as HTMLInputElement).checked);
     if ((t as HTMLElement).dataset.brate !== undefined) return g.setBranch(id, +(t as HTMLElement).dataset.brate!, { rating: +t.value });
   }

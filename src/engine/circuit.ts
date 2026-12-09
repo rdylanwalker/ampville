@@ -3,7 +3,7 @@
 
 import { Netlist, solveNetlist } from './mna';
 import { MODELS, reading, type ReadCtx, type Scratch } from './models';
-import { part } from './parts';
+import { compPart, part } from './parts';
 import type { Comp, CompReading, Env, Flows, GroupInfo, Wire, WireReading, World } from './types';
 import { wireResistance } from './wire';
 
@@ -96,7 +96,7 @@ export function solveWorld(world: World, env: Env, opts: { includePlanned?: bool
     const ii = internal(c.id);
     return {
       comp: c,
-      part: part(c.part),
+      part: compPart(c),
       env,
       it: its.get(c.id)!,
       v: (t) => sol.v[n(t)] ?? 0,
@@ -124,7 +124,7 @@ export function solveWorld(world: World, env: Env, opts: { includePlanned?: bool
       if (a !== undefined && b !== undefined) net.r(a, b, wireOhms(w));
     }
     for (const c of comps) {
-      const p = part(c.part);
+      const p = compPart(c);
       MODELS[p.model].stamp({
         net,
         comp: c,

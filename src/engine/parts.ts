@@ -305,6 +305,8 @@ export const PARTS: PartDef[] = [
     id: 'bulb12', name: '12V Incandescent Bulb 12W', short: 'Bulb 12W', category: 'Loads', cost: 4, w: 0.8, h: 0.8,
     terminals: [T('a', '•', 'pass', -0.45, 0.25), T('b', '•', 'pass', 0.45, 0.25)],
     desc: 'A filament that glows because current heats it. Works either way round. R = V²/P = 12²/12 = 12 Ω. Over-voltage burns the filament out; under-voltage makes it dim.',
+    options: [{ key: 'p', label: 'Wattage', values: [5, 10, 12, 21, 25, 50], fmt: (v: number) => `${v} W`, costs: [3, 4, 4, 5, 5, 7], help: 'More watts means more light, more current (I = P ÷ V) and a faster-draining battery.' }],
+    variant: (q) => ({ name: `12V Incandescent Bulb ${q.p}W`, short: `Bulb ${q.p}W`, specs: [['Rated', `12 V, ${q.p} W, ${(+q.p / 12).toFixed(2)} A`], ['Resistance (hot)', `${(144 / +q.p).toFixed(1)} Ω`]] }),
     model: 'load', params: { vNom: 12, p: 12, domain: 'any', sched: 'always', kind: 'bulb' }, icon: 'bulb',
     specs: [['Rated', '12 V, 12 W, 1 A'], ['Resistance (hot)', '12 Ω']],
     jobMin: 8, concept: 'ohms-law',
@@ -320,25 +322,42 @@ export const PARTS: PartDef[] = [
   {
     id: 'r47', name: 'Resistor 47 Ω (½ W)', short: '47 Ω', category: 'Loads', cost: 0.5, w: 0.7, h: 0.25,
     terminals: [T('a', '•', 'pass', -0.42, 0), T('b', '•', 'pass', 0.42, 0)],
-    desc: 'Limits current. Rated ½ watt: if V²/R or I²R exceeds that, it cooks.',
-    model: 'resistor', params: { r: 47, pMax: 0.5 }, icon: 'resistor', specs: [['Resistance', '47 Ω'], ['Power rating', '0.5 W']], jobMin: 5, concept: 'current-limiting',
+    desc: 'Limits current (I = V ÷ R). Choose its resistance and its power rating: if the heat it must shed (I² × R) exceeds the rating, it cooks.',
+    options: [
+      { key: 'r', label: 'Resistance', values: [10, 22, 47, 100, 220, 470, 1000, 2200, 4700, 10000], fmt: (v: number) => (v >= 1000 ? `${+(v / 1000).toFixed(1)} kΩ` : `${v} Ω`), help: 'Higher resistance lets less current through (I = V ÷ R).' },
+      { key: 'pMax', label: 'Power rating', values: [0.25, 0.5, 1, 2, 5], fmt: (v: number) => `${v} W`, costs: [0.3, 0.5, 0.8, 1.5, 3], help: 'How much heat it can shed. It must exceed I² × R, or it burns.' },
+    ],
+    variant: (q) => { const ohm = ((v: number) => (v >= 1000 ? `${+(v / 1000).toFixed(1)} kΩ` : `${v} Ω`))(q.r as number); return { name: `Resistor ${ohm} (${q.pMax} W)`, short: ohm, specs: [['Resistance', ohm], ['Power rating', `${q.pMax} W`]] }; },
+    hidden: true, model: 'resistor', params: { r: 47, pMax: 0.5 }, icon: 'resistor', specs: [['Resistance', '47 Ω'], ['Power rating', '0.5 W']], jobMin: 5, concept: 'current-limiting',
   },
   {
-    id: 'r470', name: 'Resistor 470 Ω (½ W)', short: '470 Ω', category: 'Loads', cost: 0.5, w: 0.7, h: 0.25,
+    id: 'r470', name: 'Resistor (choose ohms & watts)', short: 'Resistor', category: 'Loads', cost: 0.5, w: 0.7, h: 0.25,
     terminals: [T('a', '•', 'pass', -0.42, 0), T('b', '•', 'pass', 0.42, 0)],
-    desc: 'Limits current. Rated ½ watt.',
+    desc: 'Limits current (I = V ÷ R). Choose its resistance and its power rating: if the heat it must shed (I² × R) exceeds the rating, it cooks.',
+    options: [
+      { key: 'r', label: 'Resistance', values: [10, 22, 47, 100, 220, 470, 1000, 2200, 4700, 10000], fmt: (v: number) => (v >= 1000 ? `${+(v / 1000).toFixed(1)} kΩ` : `${v} Ω`), help: 'Higher resistance lets less current through (I = V ÷ R).' },
+      { key: 'pMax', label: 'Power rating', values: [0.25, 0.5, 1, 2, 5], fmt: (v: number) => `${v} W`, costs: [0.3, 0.5, 0.8, 1.5, 3], help: 'How much heat it can shed. It must exceed I² × R, or it burns.' },
+    ],
+    variant: (q) => { const ohm = ((v: number) => (v >= 1000 ? `${+(v / 1000).toFixed(1)} kΩ` : `${v} Ω`))(q.r as number); return { name: `Resistor ${ohm} (${q.pMax} W)`, short: ohm, specs: [['Resistance', ohm], ['Power rating', `${q.pMax} W`]] }; },
     model: 'resistor', params: { r: 470, pMax: 0.5 }, icon: 'resistor', specs: [['Resistance', '470 Ω'], ['Power rating', '0.5 W']], jobMin: 5, concept: 'current-limiting',
   },
   {
     id: 'r4k7', name: 'Resistor 4.7 kΩ (½ W)', short: '4.7 kΩ', category: 'Loads', cost: 0.5, w: 0.7, h: 0.25,
     terminals: [T('a', '•', 'pass', -0.42, 0), T('b', '•', 'pass', 0.42, 0)],
-    desc: 'Limits current. Rated ½ watt.',
-    model: 'resistor', params: { r: 4700, pMax: 0.5 }, icon: 'resistor', specs: [['Resistance', '4700 Ω'], ['Power rating', '0.5 W']], jobMin: 5, concept: 'current-limiting',
+    desc: 'Limits current (I = V ÷ R). Choose its resistance and its power rating: if the heat it must shed (I² × R) exceeds the rating, it cooks.',
+    options: [
+      { key: 'r', label: 'Resistance', values: [10, 22, 47, 100, 220, 470, 1000, 2200, 4700, 10000], fmt: (v: number) => (v >= 1000 ? `${+(v / 1000).toFixed(1)} kΩ` : `${v} Ω`), help: 'Higher resistance lets less current through (I = V ÷ R).' },
+      { key: 'pMax', label: 'Power rating', values: [0.25, 0.5, 1, 2, 5], fmt: (v: number) => `${v} W`, costs: [0.3, 0.5, 0.8, 1.5, 3], help: 'How much heat it can shed. It must exceed I² × R, or it burns.' },
+    ],
+    variant: (q) => { const ohm = ((v: number) => (v >= 1000 ? `${+(v / 1000).toFixed(1)} kΩ` : `${v} Ω`))(q.r as number); return { name: `Resistor ${ohm} (${q.pMax} W)`, short: ohm, specs: [['Resistance', ohm], ['Power rating', `${q.pMax} W`]] }; },
+    hidden: true, model: 'resistor', params: { r: 4700, pMax: 0.5 }, icon: 'resistor', specs: [['Resistance', '4700 Ω'], ['Power rating', '0.5 W']], jobMin: 5, concept: 'current-limiting',
   },
   {
     id: 'lightbar12', name: '12V LED Light Bar 24W', short: 'Light bar', category: 'Loads', cost: 30, w: 2.0, h: 0.5,
     terminals: [T('pos', '+', 'pos', -1.05, -0.15, { hint: 'Red lead' }), T('neg', '−', 'neg', -1.05, 0.15, { hint: 'Black lead' })],
     desc: 'Bright, efficient shop light. Has a protection diode: wire it backwards and it simply stays dark. Needs at least 10.8 V to run properly.',
+    options: [{ key: 'p', label: 'Wattage', values: [12, 24, 36, 48], fmt: (v: number) => `${v} W`, costs: [20, 30, 40, 50], help: 'A brighter bar draws more current: size the wire and fuse for it.' }],
+    variant: (q) => ({ name: `12V LED Light Bar ${q.p}W`, short: `Light bar ${q.p}W`, specs: [['Rated', `12 V, ${q.p} W, ${(+q.p / 12).toFixed(1)} A`], ['Runs', 'work hours 8:00–18:00']] }),
     model: 'load', params: { vNom: 12, p: 24, domain: 'dc', sched: 'work', kind: 'light', polar: 'protect' }, icon: 'lightbar',
     specs: [['Rated', '12 V, 24 W, 2 A'], ['Runs', 'work hours 8:00–18:00']],
     jobMin: 15, concept: 'series-parallel-loads',
@@ -427,6 +446,42 @@ export function part(id: string): PartDef {
   const p = BY_ID.get(id);
   if (!p) throw new Error(`unknown part ${id}`);
   return p;
+}
+/** Part definition for one placed component: its chosen option values merged in. */
+const VARIANTS = new Map<string, PartDef>();
+export function compPart(c: { part: string; st?: { opts?: Record<string, number> } }): PartDef {
+  const base = part(c.part);
+  const opts = c.st?.opts;
+  if (!base.options && !base.variant) return base;
+  const key = `${base.id}|${opts ? JSON.stringify(opts) : ''}`;
+  let p = VARIANTS.get(key);
+  if (!p) {
+    const params = { ...base.params, ...(opts ?? {}) };
+    let cost = base.cost;
+    for (const o of base.options ?? []) if (o.costs) { const k = o.values.indexOf(params[o.key] as number); if (k >= 0) cost = o.costs[k]; }
+    const v = base.variant?.(params);
+    p = { ...base, params, cost, name: v?.name ?? base.name, short: v?.short ?? base.short, specs: v?.specs ?? base.specs };
+    VARIANTS.set(key, p);
+  }
+  return p;
+}
+/** Terminal offset after the component's rotation (quarter turns clockwise, screen y down). */
+export function rotOffset(dx: number, dy: number, rot = 0): { dx: number; dy: number } {
+  switch (((rot % 4) + 4) % 4) {
+    case 1: return { dx: -dy, dy: dx };
+    case 2: return { dx: -dx, dy: -dy };
+    case 3: return { dx: dy, dy: -dx };
+    default: return { dx, dy };
+  }
+}
+export function termOffset(c: { part: string; rot?: number }, termId: string) {
+  const t = termDef(c.part, termId);
+  return t ? rotOffset(t.dx, t.dy, c.rot) : undefined;
+}
+/** Width and height on the map after rotation. */
+export function footprint(c: { part: string; rot?: number }) {
+  const p = part(c.part);
+  return (c.rot ?? 0) % 2 ? { w: p.h, h: p.w } : { w: p.w, h: p.h };
 }
 export function termDef(partId: string, termId: string) {
   return part(partId).terminals.find((t) => t.id === termId);

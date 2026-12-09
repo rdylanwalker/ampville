@@ -1,7 +1,7 @@
 // Canvas renderer: the Sims-like world (zones, trees, buildings, workers,
 // weather, night lighting) and the wiring bench (components, terminals, wires).
 
-import { part, termDef } from '../engine/parts';
+import { compPart, footprint, part, rotOffset, termDef } from '../engine/parts';
 import type { Comp, CompReading, Wire } from '../engine/types';
 import { gauge } from '../engine/wire';
 import { type Game, wirePos } from '../game/game';
@@ -22,7 +22,7 @@ export interface Overlay {
   hover: Hover;
   tool: string;
   wireStart?: { c: string; t: string };
-  ghost?: { part: string; x: number; y: number; ok: boolean };
+  ghost?: { part: string; x: number; y: number; ok: boolean; rot?: number };
   mouse?: { x: number; y: number };
   probes: { c: string; t: string }[];
   clamp?: string;
@@ -502,15 +502,18 @@ export class Renderer {
   // ───────── components ─────────
   drawComp(g: Game, c: Comp, ov: Overlay, r: CompReading | undefined) {
     const ctx = this.ctx;
-    const p = part(c.part);
+    const p = compPart(c);
     const s = this.cam.scale;
     const x = this.sx(c.x);
     const y = this.sy(c.y);
     const w = p.w * s;
     const h = p.h * s;
+    const F = footprint(c);
+    const fh = F.h * s;
     if (x + w < -50 || x - w > this.W + 50 || y + h < -50 || y - h > this.H + 50) return;
     ctx.save();
     ctx.translate(x, y);
+    if (c.rot) ctx.rotate((c.rot * Math.PI) / 2);
     if (!c.built) ctx.globalAlpha = 0.55;
     // drop shadow
     if (p.model !== 'house' && p.model !== 'rod') {
@@ -564,9 +567,9 @@ export class Renderer {
       // Tag (or the player's own label) so identical parts can be told apart.
       const full = c.name ?? `${c.tag ?? ''} · ${p.short}`;
       const txt = s * Math.max(p.w, 1) > 34 ? full : s > 12 ? (c.name ?? c.tag ?? '') : '';
-      if (txt) this.label(txt, x, y + h / 2 + 4, '#1e2418', 'center', s > 50 ? 12 : 11, true, 'rgba(255,255,255,.72)');
+      if (txt) this.label(txt, x, y + fh / 2 + 4, '#1e2418', 'center', s > 50 ? 12 : 11, true, 'rgba(255,255,255,.72)');
     }
-    if (c.removing || c.replacing) this.label(c.removing ? '✕ REMOVE & SELL' : 'SWAP', x, y - h / 2 - 16, '#fff', 'center', 11, true, c.removing ? '#e8251a' : '#b57d00');
+    if (c.removing || c.replacing || c.st.nextOpts) this.label(c.removing ? '✕ REMOVE & SELL' : 'SWAP', x, y - fh / 2 - 16, '#fff', 'center', 11, true, c.removing ? '#e8251a' : '#b57d00');
     if (p.model === 'house') this.label(c.name ?? 'House', x, y - h / 2 - 18, '#fff', 'center', 13, true, 'rgba(20,24,18,.75)');
   }
 
@@ -601,7 +604,7 @@ export class Renderer {
 
   icon(c: Comp, icon: string, w: number, h: number, r: CompReading | undefined, g: Game) {
     const ctx = this.ctx;
-    const p = part(c.part);
+    const p = compPart(c);
     const lvl = r?.level ?? 0;
     const box = (fill: string, stroke = 'rgba(0,0,0,.55)', rad = Math.min(w, h) * 0.12) => {
       ctx.fillStyle = fill;
@@ -1067,7 +1070,9 @@ export class Renderer {
     if (p.model === 'house' && s < 5) return;
     const ctx = this.ctx;
     const rad = this.termRadius();
-    for (const t of p.terminals) {
+    const F = footprint(c);
+    for (const t0 of p.terminals) {
+      const t = { ...t0, ...rotOffset(t0.dx, t0.dy, c.rot) };
       const x = this.sx(c.x + t.dx);
       const y = this.sy(c.y + t.dy);
       const hov = ov.hover.term?.c === c.id && ov.hover.term.t === t.id;
@@ -1078,7 +1083,7 @@ export class Renderer {
         if (hov || start) {
           ctx.strokeStyle = BLUE;
           ctx.lineWidth = 3;
-          rr(ctx, this.sx(c.x - p.w / 2) - 3, this.sy(c.y - p.h / 2) - 3, p.w * s + 6, p.h * s + 6, 4);
+          rr(ctx, this.sx(c.x - F.w / 2) - 3, this.sy(c.y - F.h / 2) - 3, F.w * s + 6, F.h * s + 6, 4);
           ctx.stroke();
         }
         continue;
@@ -1114,8 +1119,8 @@ export class Renderer {
         ctx.fill();
       }
       if (s >= 26 && t.label !== '•') {
-        const lx = x + (t.dx >= (p.w / 2 - 0.01) ? R + 3 : t.dx <= -(p.w / 2 - 0.01) ? -R - 3 : 0);
-        const align: CanvasTextAlign = t.dx >= p.w / 2 - 0.01 ? 'left' : t.dx <= -(p.w / 2 - 0.01) ? 'right' : 'center';
+        const lx = x + (t.dx >= (F.w / 2 - 0.01) ? R + 3 : t.dx <= -(F.w / 2 - 0.01) ? -R - 3 : 0);
+        const align: CanvasTextAlign = t.dx >= F.w / 2 - 0.01 ? 'left' : t.dx <= -(F.w / 2 - 0.01) ? 'right' : 'center';
         const ly = align === 'center' ? (t.dy < 0 ? y - R - 14 : y + R + 2) : y - 6;
         this.label(t.label, lx, ly, '#111', align, 10, true, 'rgba(255,255,255,.8)');
       }
@@ -1339,6 +1344,7 @@ export class Renderer {
       const y = this.sy(ov.ghost.y);
       ctx.save();
       ctx.translate(x, y);
+      if (ov.ghost.rot) ctx.rotate((ov.ghost.rot * Math.PI) / 2);
       ctx.globalAlpha = 0.6;
       this.icon({ id: 'ghost', part: p.id, x: 0, y: 0, built: false, st: { soc: 0.8, rating: p.defaultRating, breakers: [], main: { rating: 60, closed: true, heat: 0 } } }, p.icon, p.w * s, p.h * s, undefined, g);
       ctx.globalAlpha = 1;
