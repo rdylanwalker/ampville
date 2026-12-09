@@ -449,7 +449,7 @@ const ch3: ChapterDef = {
       text: 'Drive a ground rod outside. Run a green wire from the panel G bar to the rod. Run green wires from the ⏚ terminal of EVERY metal case (inverter, panels\' frames, fridge, pump) to the G bar or a ground bus. Then set the panel\'s bonding jumper: exactly ONE neutral-to-ground bond. Size them: the wire to the rod is at least 6 AWG, and the inverter\'s ground wire must match its big DC fuse (6 AWG for 125–200 A, NEC 250.122).',
       hint: 'Grounding connects metal to earth. Bonding ties all the metal together, and the main bonding jumper joins neutral to ground at exactly ONE point, so a fault has a low-resistance path home and trips the breaker. Zero bonds: no trip. Two bonds: neutral current flows on ground wires.',
       concepts: ['grounding', 'bonding', 'ngbond', 'ground-fault'],
-      done: 'Now if a hot wire ever touches a metal case, fault current rushes down the green wire to the bond and back to the source, and the breaker trips in milliseconds.',
+      done: 'Now if a hot wire ever touches a metal case, fault current rushes down the green wire to the bond and back to the source, and the system shuts it off fast: on utility power the breaker trips in milliseconds; on an inverter, the inverter usually hits its own current limit first and shuts down (then retries). Either way the case never sits at 120 V, and if the power keeps cycling off, go looking for a fault.',
       check: (g) => {
         const v = g.inspectNow().filter((x) => ['egc', 'no-bond', 'multi-bond', 'gec', 'egc-size', 'gec-size', 'bond-location'].includes(x.id));
         const rods = g.built('rod').filter((r) => g.world.wires.some((w) => w.built && (w.a.c === r.id || w.b.c === r.id)));

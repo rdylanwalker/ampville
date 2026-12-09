@@ -133,6 +133,8 @@ function ocv(chem: string, soc: number): number {
     if (soc > 0.1) return 12.9 + (soc - 0.1) * 0.53;
     return 11.0 + Math.max(soc, -0.05) * 19;
   }
+  // Past full, lead-acid voltage levels off around 15.9 V (12 V class) while it gasses.
+  if (soc >= 1) return Math.min(15.9, 14.155 + (soc - 1) * 20);
   if (soc >= 0.95) return 12.655 + (soc - 0.95) * 30;
   if (soc >= 0.05) return 11.8 + 0.9 * soc;
   return 11.845 - (0.05 - soc) * 40;
@@ -262,7 +264,7 @@ const battery: Model = {
       soc += (-i * eta * dt) / 60 / ahEff;
     }
     // A lithium BMS never lets the cells go past full; lead-acid can be over-charged.
-    st.soc = Math.max(0, Math.min(chem === 'lfp' ? 1 : 1.15, soc));
+    st.soc = Math.max(0, Math.min(chem === 'lfp' ? 1 : 1.1, soc));
     // temperature
     const R = batteryR(c.part, st);
     const k = 0.4 * ah * scale;
@@ -274,7 +276,7 @@ const battery: Model = {
     if (chem === 'la') {
       if (st.soc > 1.025 && i < -0.1) {
         st.gas = (st.gas ?? 0) + dt * (-i / ah) * 0.5;
-        st.health = Math.max(0.2, (st.health ?? 1) - dt * 0.00004 * (-i / ah) * 10);
+        st.health = Math.max(0.2, (st.health ?? 1) - dt * 0.0002 * (-i / ah) * 10); // C/5 for 2 h ≈ −5 %
         if ((st.gas ?? 0) > 0.6 && !c.it.gasWarned) {
           c.it.gasWarned = true;
           st.gas = 0;
@@ -1291,15 +1293,19 @@ const house: Model = {
     const ia = closed ? (c.v('L1') - c.vi('a')) / 0.002 : 0;
     const ib = closed ? (c.vi('b') - c.v('L2')) / 0.002 : 0;
     const p = closed ? (va * va * pa) / 14400 + (vb * vb * pb) / 14400 + ((va + vb) ** 2 * pc) / 57600 : 0;
-    const worst = Math.min(va, vb) / 120;
-    const best = Math.max(va, vb) / 120;
+    // Judge each leg by its size, and the 240 V circuits by the leg-to-leg voltage.
+    const worst = Math.min(Math.abs(va), Math.abs(vb)) / 120;
+    const best = Math.max(Math.abs(va), Math.abs(vb)) / 120;
+    const v240 = Math.abs(va + vb) / 240;
     let status: string;
     let ok = false;
     const doms = c.domains('L1');
     if (!closed) status = st.main?.tripped ? 'MAIN BREAKER TRIPPED — no power' : 'Main breaker off';
     else if (doms.has('dc') && !doms.has('ac')) status = 'Fed with DC — a home needs 60 Hz AC (motors, transformers and timers will not run)';
-    else if (worst < 0.05) status = 'POWER OUT';
-    else if (best > 1.1) status = `Over-voltage ${Math.round(best * 120)} V!`;
+    else if (best > 1.1) status = `Over-voltage ${Math.round(best * 120)} V on one leg! (check its neutral and that each leg lands on L1 / L2)`;
+    else if (best < 0.05) status = 'POWER OUT';
+    else if (worst < 0.05) status = `Half the house is dark: leg ${Math.abs(va) < Math.abs(vb) ? 'L1' : 'L2'} has no power`;
+    else if (v240 < 0.5 && worst > 0.9) status = '240 V appliances dead: both legs are on the same phase (L1–L2 ≈ 0 V)';
     else if (worst < 0.9) status = `Brownout — ${Math.round(worst * 120)} V`;
     else { status = `Powered — ${(p / 1000).toFixed(1)} kW`; ok = true; }
     return reading({ v: va + vb, i: Math.max(Math.abs(ia), Math.abs(ib)), p, ok, demand: true, status, level: ok ? 1 : worst, extra: { va: +va.toFixed(1), vb: +vb.toFixed(1), ia: +ia.toFixed(1), ib: +ib.toFixed(1), in: +Math.abs(ia - ib).toFixed(1), kw: +(p / 1000).toFixed(2), demandKw: +((pa + pb + pc) / 1000).toFixed(2) } });
