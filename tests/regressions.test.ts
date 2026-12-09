@@ -261,6 +261,45 @@ describe('penalty dodges and objective bypasses', () => {
     expect(g.objective?.id).toBe('switch');
   });
 
+  it('chapter 1: a live battery circuit can be disconnected and locked before adding the switch', () => {
+    const g = mk(0);
+    const bat = place(g, 'bat12-50', 4, 5);
+    const bulb = place(g, 'bulb12', 12, 5);
+    const wp = wire(g, bat, 'pos', bulb, 'a');
+    wire(g, bulb, 'b', bat, 'neg');
+    build(g);
+    g.meterVoltage({ c: bulb.id, t: 'a' }, { c: bulb.id, t: 'b' });
+    g.meterCurrent(wp.id);
+    run(g, 2);
+    expect(g.objective?.id).toBe('switch');
+    // the lock alone is refused with a helpful explanation, not a dead end
+    g.toggleLock(bat.id);
+    expect(bat.st.locked).toBeFalsy();
+    expect(String(g.s.flags.toast)).toMatch(/Disconnect/);
+    // pro habit: disconnect, lock, then plan and dispatch
+    g.toggle(bat.id);
+    g.toggleLock(bat.id);
+    expect(bat.st.locked).toBe(true);
+    run(g, 1);
+    expect(g.reading(bulb.id)?.ok).toBe(false);
+    g.remove({ wireId: wp.id });
+    const sw = place(g, 'switch', 8, 3);
+    wire(g, bat, 'pos', sw, 'a');
+    wire(g, sw, 'b', bulb, 'a');
+    expect(g.briefing().every((b) => b.live < 1)).toBe(true);
+    build(g);
+    expect(g.s.flags.lotoSafe).toBe(true);
+    g.toggleLock(bat.id);
+    g.toggle(bat.id);
+    run(g, 1);
+    expect(g.reading(bulb.id)?.ok).toBe(true);
+    g.toggle(sw.id);
+    run(g, 1);
+    g.toggle(sw.id);
+    run(g, 2);
+    expect(g.s.objectivesDone).toContain('switch');
+  });
+
   it('chapter 2 starting kit passes inspection', () => {
     const g = mk(1);
     expect(g.inspectNow()).toEqual([]);
@@ -347,5 +386,63 @@ describe('digging out of debt', () => {
     expect(g.s.cash).toBe(0);
     expect(g.s.restructured).toBe(true);
     expect(g.loanRoom()).toBe(0);
+  });
+});
+
+describe('editing the dispatch list', () => {
+  it('cancelling planned steps undoes them and refunds purchases', () => {
+    const g = mk(1);
+    const c0 = g.s.cash;
+    const bp = g.built('bus-pos')[0];
+    const bulb = g.built('bulb12')[0];
+    const old = g.world.wires.find((w) => w.built && (w.a.c === bulb.id || w.b.c === bulb.id))!;
+    g.remove({ wireId: old.id }); // plan removing a built wire
+    const sw = place(g, 'switch', 30, 10);
+    wire(g, bp, 'j', sw, 'a', '10');
+    expect(g.plannedJobs().length).toBe(3);
+    const unwire = g.plannedJobs().find((j) => j.kind === 'unwire')!;
+    g.cancelJob(unwire.id);
+    expect(old.removing).toBeFalsy();
+    const install = g.plannedJobs().find((j) => j.kind === 'install')!;
+    g.cancelJob(install.id); // also cancels the wire planned to the switch
+    expect(g.plannedJobs().length).toBe(0);
+    expect(g.comp(sw.id)).toBeUndefined();
+    expect(g.s.cash).toBeCloseTo(c0, 6);
+  });
+
+  it('cancelling a paid replacement refunds it and leaves the part as it was', () => {
+    const g = mk(1);
+    const fuse = g.built('fuse')[0];
+    const r0 = fuse.st.rating;
+    const c0 = g.s.cash;
+    g.setRating(fuse.id, r0 === 15 ? 20 : 15);
+    expect(g.s.cash).toBeLessThan(c0);
+    g.cancelJob(g.plannedJobs()[0].id);
+    expect(g.s.cash).toBeCloseTo(c0, 6);
+    expect((fuse.st as Record<string, unknown>).nextRating).toBeUndefined();
+    expect(fuse.st.rating).toBe(r0);
+  });
+
+  it('crews take jobs in the order the player sets', () => {
+    const g = mk(0);
+    const a = place(g, 'bulb12', 6, 5);
+    const b = place(g, 'bulb12', 14, 5);
+    const jb = g.plannedJobs().find((j) => j.compId === b.id)!;
+    g.moveJob(jb.id, -1);
+    expect(g.plannedJobs()[0].compId).toBe(b.id);
+    g.dispatch();
+    for (let k = 0; k < 600 && !a.built && !b.built; k++) run(g, 0.5, 0.5);
+    expect(b.built).toBe(true);
+    expect(a.built).toBe(false);
+  });
+
+  it('a job a worker has started cannot be cancelled', () => {
+    const g = mk(0);
+    place(g, 'bulb12', 6, 5);
+    g.dispatch();
+    for (let k = 0; k < 600 && !g.s.jobs.some((j) => j.status === 'active'); k++) run(g, 0.5, 0.5);
+    const j = g.s.jobs.find((x) => x.status === 'active')!;
+    g.cancelJob(j.id);
+    expect(g.s.jobs).toContain(j);
   });
 });

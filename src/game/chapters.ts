@@ -171,8 +171,8 @@ const ch1: ChapterDef = {
     },
     {
       id: 'switch', title: 'Add a switch — in the + wire', reward: 60,
-      text: 'Put a toggle switch between battery + and the bulb: select the + wire and Remove it, then wire battery + → switch → bulb. Finally, use the Select tool to toggle the switch OFF and back ON.',
-      hint: 'Is that wire live while Sam works on it? 12 V cannot shock you — but a wrench across a battery can burn. Planning with the battery disconnected is better habit.',
+      text: 'Put a toggle switch between battery + and the bulb: select the + wire and Remove it, then wire battery + → switch → bulb. The circuit is live while Sam works. 12 V cannot shock you, so you may just dispatch, but the pro habit is to select the battery, click Disconnect and Lock it first. Afterwards, unlock and Reconnect it. Finally, toggle the switch OFF and back ON.',
+      hint: 'A battery has no off switch. Electricians "disconnect" it by lifting the cable from its − terminal, so nothing can flow. Select the battery → Disconnect (lift − lead), then use the Lock tool on it. When the crew is done: Lock tool again to remove your lock, then Reconnect battery.',
       concepts: ['switch-hot-leg', 'arc-flash'],
       done: 'Switching the positive (hot) side means that when it is off, everything past the switch is truly dead. Code requires it (NEC 404.2(B)).',
       track: (g) => {

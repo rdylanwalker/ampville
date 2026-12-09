@@ -343,8 +343,69 @@ export class Game {
     this.sim.world = this.world;
     this.changed();
   }
-  addJob(kind: JobKind, ref: { compId?: string; wireId?: string }, minutes: number, label: string) {
-    this.s.jobs.push({ id: this.newId('j'), kind, ...ref, minutes, progress: 0, status: 'planned', label });
+  addJob(kind: JobKind, ref: { compId?: string; wireId?: string }, minutes: number, label: string, extra: { cat?: string; cost?: number; stKey?: string } = {}) {
+    const job: Job = { id: this.newId('j'), kind, ...ref, minutes, progress: 0, status: 'planned', label };
+    if (extra.cost) {
+      this.book(extra.cat ?? 'Repairs', -extra.cost);
+      job.paid = { cat: extra.cat ?? 'Repairs', amount: extra.cost, day: this.day };
+    }
+    if (extra.stKey) job.stKey = extra.stKey;
+    this.s.jobs.push(job);
+    this.changed();
+    return job;
+  }
+  /** A job can be changed until a worker has started on it. */
+  jobEditable(j: Job) {
+    return j.status === 'planned' || (j.status === 'queued' && !j.workerId && j.progress === 0);
+  }
+  /** Cancel a planned (or not-yet-started) job and undo the plan change behind it, with refunds. */
+  cancelJob(id: string) {
+    const j = this.s.jobs.find((x) => x.id === id);
+    if (!j) return;
+    if (!this.jobEditable(j)) return this.toast('A worker has already started this job. It can no longer be cancelled.');
+    switch (j.kind) {
+      case 'install':
+        // Cancelling an unbuilt part also cancels the wires planned to it (all refunded).
+        if (j.compId) return this.remove({ compId: j.compId });
+        break;
+      case 'wire':
+        if (j.wireId) return this.remove({ wireId: j.wireId });
+        break;
+      case 'unwire': {
+        const w = j.wireId ? this.wire(j.wireId) : undefined;
+        if (w) w.removing = false;
+        break;
+      }
+      case 'remove': {
+        const c = j.compId ? this.comp(j.compId) : undefined;
+        if (c) c.removing = false;
+        break;
+      }
+      case 'repair-wire': {
+        const w = j.wireId ? this.wire(j.wireId) : undefined;
+        if (w) w.repairing = false;
+        break;
+      }
+    }
+    const c = j.compId ? this.comp(j.compId) : undefined;
+    if (c && j.stKey) {
+      if (j.stKey === 'replacing') c.replacing = false;
+      else delete (c.st as Record<string, unknown>)[j.stKey];
+    }
+    if (j.paid) this.book(j.paid.cat, j.paid.amount, j.paid.day);
+    this.s.jobs = this.s.jobs.filter((x) => x !== j);
+    this.log(`Cancelled: ${j.label}${j.paid ? ` (refunded $${j.paid.amount.toFixed(0)})` : ''}`, 'info');
+    this.changed();
+  }
+  /** Move a job earlier (-1) or later (+1) among the jobs that have not started. Crews take jobs in list order. */
+  moveJob(id: string, dir: -1 | 1) {
+    const list = this.s.jobs;
+    const i = list.findIndex((x) => x.id === id);
+    if (i < 0 || !this.jobEditable(list[i])) return;
+    let k = i + dir;
+    while (k >= 0 && k < list.length && (!this.jobEditable(list[k]) || list[k].status !== list[i].status)) k += dir;
+    if (k < 0 || k >= list.length) return;
+    [list[i], list[k]] = [list[k], list[i]];
     this.changed();
   }
 
@@ -365,6 +426,7 @@ export class Game {
     } else {
       c.st.on = c.st.on === false;
       if (m === 'inverter' && c.st.on && c.st.fault === 'overload') c.st.fault = null;
+      if (m === 'battery') this.log(c.st.on ? `Reconnected the ${part(c.part).short} (− lead back on).` : `Lifted the ${part(c.part).short}'s − lead: the circuit is now dead. Lock it so nobody reconnects it while the crew works.`, 'info', { compId: c.id });
     }
     if (part(c.part).id === 'switch') this.s.flags.switchToggles = ((this.s.flags.switchToggles as number) || 0) + 1;
     this.recheckJobs();
@@ -378,8 +440,10 @@ export class Game {
     const c = this.comp(id);
     if (!c) return;
     const m = part(c.part).model;
+    if (!['switch', 'breaker', 'inverter', 'panel120', 'dist240', 'genset', 'battery'].includes(m)) return this.toast(`A ${part(c.part).short} cannot be locked out. Lock the switch, breaker or disconnect that feeds it, or the battery.`);
+    if (m === 'battery' && !c.st.locked && c.st.on !== false) return this.toast('A battery has no OFF switch. Select it and click "Disconnect" first (the crew lifts its − lead), then apply your lock.');
     const open = c.st.on === false || (m === 'panel120' || m === 'dist240' ? c.st.main?.closed === false : false) || (m === 'genset' && c.st.mode === 'off');
-    if (!c.st.locked && !open) return this.toast('Open (switch off) the device before applying your lock.');
+    if (!c.st.locked && !open) return this.toast(`Switch the ${part(c.part).short} OFF first, then apply your lock.`);
     const holder = c.st.locked && this.s.jobs.find((j) => j.lockedBy === id);
     if (holder) {
       const w = this.s.workers.find((x) => x.id === holder.workerId);
@@ -402,15 +466,15 @@ export class Game {
       if (part(c.part).model === 'fuse') {
         const cost = c.part === 'fuse-t' ? 30 : 3;
         if (!this.afford(cost)) return;
-        this.book('Materials', -cost);
-        this.addJob('replace-fuse', { compId: id }, 5, `Swap fuse to ${r} A`);
+        this.s.jobs.filter((j) => j.compId === id && j.stKey === 'nextRating' && this.jobEditable(j)).forEach((j) => this.cancelJob(j.id));
+        this.addJob('replace-fuse', { compId: id }, 5, `Swap fuse to ${r} A`, { cat: 'Materials', cost, stKey: 'nextRating' });
         (c.st as Record<string, unknown>).nextRating = r;
         return;
       }
       if (!this.afford(part(c.part).cost)) return;
-      this.book('Materials', -part(c.part).cost);
+      this.s.jobs.filter((j) => j.compId === id && j.stKey === 'nextRating' && this.jobEditable(j)).forEach((j) => this.cancelJob(j.id));
       (c.st as Record<string, unknown>).nextRating = r;
-      this.addJob('replace', { compId: id }, 10, `Swap breaker to ${r} A`);
+      this.addJob('replace', { compId: id }, 10, `Swap breaker to ${r} A`, { cat: 'Materials', cost: part(c.part).cost, stKey: 'nextRating' });
       return;
     }
     c.st.rating = r;
@@ -428,8 +492,9 @@ export class Game {
     }
     if (patch.rating !== undefined) {
       if (c.built) {
+        this.s.jobs.filter((j) => j.compId === id && j.stKey === `nextBr${idx}` && this.jobEditable(j)).forEach((j) => this.cancelJob(j.id));
         (c.st as Record<string, unknown>)[`nextBr${idx}`] = patch.rating;
-        this.addJob('replace', { compId: id }, 15, `Swap breaker #${idx + 1} to ${patch.rating} A`);
+        this.addJob('replace', { compId: id }, 15, `Swap breaker #${idx + 1} to ${patch.rating} A`, { stKey: `nextBr${idx}` });
       } else b.rating = patch.rating;
     }
     this.changed();
@@ -447,8 +512,9 @@ export class Game {
     const c = this.comp(id);
     if (!c) return;
     if (c.built) {
+      this.s.jobs.filter((j) => j.compId === id && j.stKey === 'nextBond' && this.jobEditable(j)).forEach((j) => this.cancelJob(j.id));
       (c.st as Record<string, unknown>).nextBond = v;
-      this.addJob('replace', { compId: id }, 10, v ? 'Install bonding jumper' : 'Remove bonding jumper');
+      this.addJob('replace', { compId: id }, 10, v ? 'Install bonding jumper' : 'Remove bonding jumper', { stKey: 'nextBond' });
     } else c.st.bonded = v;
     this.changed();
   }
@@ -472,23 +538,20 @@ export class Game {
     if (part(c.part).model === 'fuse' && c.st.blown) {
       if (this.s.jobs.some((j) => j.compId === id && j.kind === 'replace-fuse')) return this.toast('A fuse replacement is already ordered.');
       if (!this.afford(p.id === 'fuse-t' ? 30 : 3)) return;
-      this.book('Repairs', p.id === 'fuse-t' ? -30 : -3);
-      this.addJob('replace-fuse', { compId: id }, 5, `Replace blown fuse`);
+      this.addJob('replace-fuse', { compId: id }, 5, `Replace blown fuse`, { cost: p.id === 'fuse-t' ? 30 : 3 });
       return;
     }
     if (c.replacing) return this.toast('A replacement is already ordered.');
     if (!this.afford(p.cost)) return;
-    this.book('Repairs', -p.cost);
     c.replacing = true;
-    this.addJob('replace', { compId: id }, p.jobMin, `Replace ${p.short}`);
+    this.addJob('replace', { compId: id }, p.jobMin, `Replace ${p.short}`, { cost: p.cost, stKey: 'replacing' });
   }
   orderRepair(wireId: string) {
     const w = this.wire(wireId);
     if (!w || w.repairing) return;
     if (!this.afford(wireCost(w.gauge, w.length))) return;
-    this.book('Repairs', -wireCost(w.gauge, w.length));
     w.repairing = true;
-    this.addJob('repair-wire', { wireId }, 10 + w.length * 0.1, `Replace damaged ${gauge(w.gauge).label} wire`);
+    this.addJob('repair-wire', { wireId }, 10 + w.length * 0.1, `Replace damaged ${gauge(w.gauge).label} wire`, { cost: wireCost(w.gauge, w.length) });
   }
   orderRetorque(wireId: string) {
     this.addJob('retorque', { wireId }, 12, 'Re-torque connections');
@@ -498,8 +561,7 @@ export class Game {
   }
   orderService(id: string) {
     if (!this.afford(180)) return;
-    this.book('Repairs', -180);
-    this.addJob('service', { compId: id }, 120, 'Generator 100-hour service');
+    this.addJob('service', { compId: id }, 120, 'Generator 100-hour service', { cost: 180 });
   }
   orderRefuel(id: string) {
     const c = this.comp(id);
@@ -1017,7 +1079,7 @@ export class Game {
       const opened = this.world.comps.filter((c) => {
         if (!c.built || c.st.damaged) return false;
         const m = part(c.part).model;
-        return (['switch', 'breaker'].includes(m) && c.st.on === false) || (m === 'inverter' && c.st.on === false) || ((m === 'panel120' || m === 'dist240') && (c.st.main?.closed === false || c.st.breakers?.some((b) => !b.closed))) || (m === 'genset' && c.st.mode === 'off');
+        return (['switch', 'breaker', 'battery'].includes(m) && c.st.on === false) || (m === 'inverter' && c.st.on === false) || ((m === 'panel120' || m === 'dist240') && (c.st.main?.closed === false || c.st.breakers?.some((b) => !b.closed))) || (m === 'genset' && c.st.mode === 'off');
       });
       for (const dev of opened) {
         const snap = JSON.stringify(dev.st);

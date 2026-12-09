@@ -151,7 +151,8 @@ const battery: Model = {
   stamp(c) {
     const { comp, part } = c;
     const st = comp.st;
-    if (st.damaged || st.bms === 'tripped') return;
+    // Disconnected for service (− lead lifted): it is no longer part of the circuit.
+    if (st.damaged || st.bms === 'tripped' || st.on === false) return;
     const pos = c.n('pos');
     const neg = c.n('neg');
     // A BMS-blocked battery still shows its voltage (high impedance) so chargers can find it.
@@ -160,7 +161,7 @@ const battery: Model = {
   },
   iterate(c) {
     const st = c.comp.st;
-    if (st.damaged || st.bms === 'tripped') return false;
+    if (st.damaged || st.bms === 'tripped' || st.on === false) return false;
     const voc = batteryVoc(c.part, st);
     const vt = c.v('pos') - c.v('neg');
     const i = (voc - vt) / batteryR(c.part, st);
@@ -187,11 +188,12 @@ const battery: Model = {
   read(c) {
     const st = c.comp.st;
     const vt = c.v('pos') - c.v('neg');
-    const blocked = st.damaged || st.bms === 'tripped' || c.it.block;
+    const blocked = st.damaged || st.bms === 'tripped' || c.it.block || st.on === false;
     const i = blocked ? 0 : (batteryVoc(c.part, st) - vt) / batteryR(c.part, st);
     const soc = st.soc ?? 0;
     let status = i > 0.05 ? 'Discharging' : i < -0.05 ? 'Charging' : 'Idle';
     if (st.damaged) status = 'DAMAGED: ' + st.damaged;
+    else if (st.on === false) status = 'Disconnected for service (− lead lifted)';
     else if (st.bms === 'tripped') status = 'BMS tripped (over-current)';
     else if (st.bms === 'noDischarge') status = 'BMS: empty — discharge blocked';
     else if (st.bms === 'noCharge' && i >= -0.05) status = 'BMS: full — charge blocked';

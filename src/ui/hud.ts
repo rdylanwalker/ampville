@@ -7,7 +7,7 @@ import { GAUGES, gauge } from '../engine/wire';
 import { CONCEPTS, concept, type Concept } from '../game/concepts';
 import { CONTRACT_MIN, CONTRACT_PAY, LEVEL_HIRE, LEVEL_WAGE, LOAN_RATE, SPEEDS, type Game } from '../game/game';
 import { netOf } from '../game/ledger';
-import type { Popup } from '../game/types';
+import type { Job, Popup } from '../game/types';
 import type { Overlay } from './render';
 import { clean, clockStr, esc, fmtA, fmtMoney, fmtV, fmtW, fmtWh, ROLE_NAME } from './util';
 
@@ -22,7 +22,7 @@ const TABS: [Tab, string][] = [
   ['log', 'Log'],
 ];
 const CATS = ['Storage', 'Sources', 'Conversion', 'Protection', 'Grounding', 'Loads'];
-const LOCKABLE = new Set(['switch', 'breaker', 'inverter', 'panel120', 'dist240', 'genset']);
+const LOCKABLE = new Set(['switch', 'breaker', 'inverter', 'panel120', 'dist240', 'genset', 'battery']);
 const WEATHER: Record<string, string> = { clear: 'Clear', cloudy: 'Overcast', storm: 'Thunderstorm', heatwave: 'Heat wave', cold: 'Cold snap' };
 
 export interface HudHost {
@@ -227,7 +227,7 @@ export class Hud {
     }
     const jobs = this.g.s.jobs;
     return `<p class="muted">Click a part or wire to see its live readings and controls. Hover a terminal to see what it is.</p>
-      <h3>Work orders</h3>${jobs.length ? `<ul class="jobs">${jobs.map((j) => `<li class="${j.status}"><span>${esc(clean(j.label))}</span><em>${j.status === 'planned' ? 'planned' : j.status === 'active' ? `${Math.round(j.progress * 100)}%` : 'queued'}</em></li>`).join('')}</ul>` : '<p class="muted">None. Place parts and wires, then dispatch the crew.</p>'}
+      <h3>Work orders</h3>${jobs.length ? `<ul class="jobs">${jobs.map((j) => `<li class="${j.status}" data-hl="${j.compId ?? ''},${j.wireId ?? ''}"><span>${esc(clean(j.label))}</span><em>${j.status === 'planned' ? 'planned' : j.status === 'active' ? `${Math.round(j.progress * 100)}%` : j.workerId ? 'starting' : 'queued'}</em>${this.jobCtl(j)}</li>`).join('')}</ul><p class="muted">Crews take jobs from the top. Use ↑ ↓ to change the order, ✕ to cancel a job that has not started (purchases are refunded).</p>` : '<p class="muted">None. Place parts and wires, then dispatch the crew.</p>'}
       <h3>Colour code</h3><ul class="legend">
         <li><i style="background:#d7263d"></i>DC positive (+), or 240 V second hot</li><li><i style="background:#1d1d1f"></i>DC negative (−); in AC wiring, black is a HOT wire</li>
         <li><i style="background:#f4f4f0;border:1px solid #888"></i>AC neutral (grounded conductor)</li><li><i style="background:#2e9e5b"></i>Equipment ground</li>
@@ -252,6 +252,7 @@ export class Hud {
     else {
       const locked = !!st.locked;
       if (['switch', 'inverter'].includes(m) || (m === 'breaker' && !st.blown)) ctl.push(`<button class="${st.on === false ? 'primary' : ''}" data-act="toggle" ${locked ? 'disabled' : ''}>${st.on === false ? 'Switch ON' : 'Switch OFF'}</button>`);
+      if (m === 'battery') ctl.push(`<button class="${st.on === false ? 'primary' : ''}" data-act="toggle" ${locked ? 'disabled' : ''} title="Lifting the negative lead takes the battery out of the circuit so the crew can work on dead wires">${st.on === false ? 'Reconnect battery' : 'Disconnect (lift − lead)'}</button>`);
       if (m === 'breaker' && st.blown) ctl.push(`<button class="primary" data-act="toggle">Reset tripped breaker</button>`);
       if (m === 'genset') ctl.push(`<button data-act="toggle" ${locked ? 'disabled' : ''}>Mode: ${st.mode ?? 'auto'} → ${st.mode === 'auto' ? 'off' : st.mode === 'off' ? 'on' : 'auto'}</button>`, `<button data-act="refuel">Refuel</button>`, `<button data-act="service">Service ($180)</button>`);
       if (m === 'fuse') {
@@ -438,14 +439,20 @@ export class Hud {
     this.showModal(
       `<header class="${live.length ? 'bad' : 'info'}"><h2>Job briefing</h2></header>
       <div class="body"><p>${b.length} job${b.length > 1 ? 's' : ''} for ${idle} available worker${idle === 1 ? '' : 's'}. Before you send anyone, check which jobs touch <b>energized</b> conductors.</p>
-      <ul class="brief">${b.map(({ job, live, short }) => `<li class="${short || live >= 50 ? 'live' : live > 1 ? 'warm' : ''}" data-hl="${job.compId ?? ''},${job.wireId ?? ''}"><span>${esc(clean(job.label))}</span><em>${short ? 'SHORT CIRCUIT' : live >= 50 ? `LIVE ${live.toFixed(0)} V` : live > 1 ? `ENERGIZED ${live.toFixed(1)} V` : 'de-energized'}</em></li>`).join('')}</ul>
+      <ul class="brief">${b.map(({ job, live, short }) => `<li class="${short || live >= 50 ? 'live' : live > 1 ? 'warm' : ''}" data-hl="${job.compId ?? ''},${job.wireId ?? ''}"><span>${esc(clean(job.label))}</span><em>${short ? 'SHORT CIRCUIT' : live >= 50 ? `LIVE ${live.toFixed(0)} V` : live > 1 ? `ENERGIZED ${live.toFixed(1)} V` : 'de-energized'}</em>${this.jobCtl(job)}</li>`).join('')}</ul>
+      <p class="muted">Crews work from the top of the list. ↑ ↓ change the order; ✕ cancels a step (and refunds it). Cancelling a new part also cancels the wires planned to it.</p>
       ${b.some((x) => x.short) ? `<p class="warnbox"><b>This plan contains a short circuit.</b> When the marked wire is connected, + and − (or hot and neutral) will be joined with nothing in between. Hundreds of amps will flow: the crew member landing it can be burned, and the wire can catch fire. Check that every load sits BETWEEN the two sides.</p>` : ''}
       ${live.length ? `<p class="warnbox"><b>${live.length} job${live.length > 1 ? 's are' : ' is'} live at 50 V or more.</b> A worker touching it risks shock or arc flash, and you pay medical bills and workers' comp. Switch off the upstream disconnect or breaker and apply your lock (Lock tool) first.</p>` : ''}
-      ${mild.length ? `<p class="muted"><b>ENERGIZED</b> jobs (under 50 V) cannot shock through skin, but a slipped wrench can still short a battery and cause an arc. Isolating and locking out first is still the professional habit.</p>` : ''}
+      ${mild.length ? `<p class="muted"><b>ENERGIZED</b> jobs (under 50 V) cannot shock through skin, so you <b>may</b> send the crew. But a slipped wrench can still short a battery and cause an arc. The professional habit: ${this.g.built('battery').length ? 'select the battery → <b>Disconnect</b>, then Lock it' : 'switch off and lock the device that feeds the circuit'}, and reconnect when the work is done.</p>` : ''}
       <button class="chip" data-concept="lockout-tagout">Learn: lockout/tagout</button></div>
       <footer><button data-close>Not yet</button><button class="primary ${live.length ? 'danger' : ''}" data-act="dispatch">${live.length ? 'Send anyway' : 'Send the crew'}</button></footer>`,
       'brief',
     );
+  }
+  /** Reorder / cancel buttons for a job that has not started yet. */
+  jobCtl(j: Job) {
+    if (!this.g.jobEditable(j)) return '';
+    return `<span class="jobctl"><button title="Do this earlier" aria-label="Move up" data-jobup="${j.id}">↑</button><button title="Do this later" aria-label="Move down" data-jobdown="${j.id}">↓</button><button class="x" title="Cancel this step" aria-label="Cancel" data-jobx="${j.id}">✕</button></span>`;
   }
   openConcept(id: string) {
     const c = concept(id);
@@ -482,6 +489,18 @@ export class Hud {
     if (d.concept) return this.openConcept(d.concept);
     if (d.hire) return g.hire(+d.hire);
     if (d.contract) return g.sendOnContract(d.contract);
+    if (d.jobup || d.jobdown || d.jobx) {
+      if (d.jobup) g.moveJob(d.jobup, -1);
+      else if (d.jobdown) g.moveJob(d.jobdown, 1);
+      else g.cancelJob(d.jobx!);
+      // keep the briefing open and up to date
+      if (this.briefingOpen) {
+        this.briefingOpen = false;
+        if (g.plannedJobs().length) this.briefing();
+        else this.closeModal();
+      }
+      return;
+    }
     if (d.borrow) return g.borrow(+d.borrow);
     if (d.repay) return g.repay(+d.repay);
     if (d.popact) {

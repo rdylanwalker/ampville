@@ -260,3 +260,11 @@ ul.brief li.warm em { color: #9a6a00; }
 }
 @media (prefers-reduced-motion: reduce) { .pulse { animation: none; } }
 .resume { grid-column: 1 / -1; }
+
+/* reorder / cancel controls on work orders and the dispatch briefing */
+ul.jobs li, ul.brief li { align-items: center; }
+ul.jobs li span, ul.brief li span { flex: 1; min-width: 0; }
+.jobctl { display: inline-flex; gap: 2px; flex: none; }
+.jobctl button { width: 26px; height: 26px; padding: 0; font-size: 13px; line-height: 1; border: 1px solid var(--line); background: #fff; border-radius: 4px; cursor: pointer; }
+.jobctl button:hover { background: #fff6c8; }
+.jobctl button.x:hover { background: #fde7e9; color: var(--red); border-color: var(--red); }

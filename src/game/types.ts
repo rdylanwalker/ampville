@@ -48,6 +48,10 @@ export interface Job {
   lockedBy?: string;
   /** Something changed mid-job (a switch was flipped): re-test before continuing. */
   recheck?: boolean;
+  /** Paid when ordered: refunded if the job is cancelled before work starts. */
+  paid?: { cat: string; amount: number; day: number };
+  /** Pending-change key on the component's state (e.g. nextRating), undone on cancel. */
+  stKey?: string;
 }
 
 export interface CustomerDef {

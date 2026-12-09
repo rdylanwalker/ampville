@@ -627,6 +627,15 @@ export class Renderer {
         ctx.fillStyle = soc > 0.5 ? '#3ee07a' : soc > 0.25 ? '#ffcf1a' : '#ff3b1f';
         ctx.fillRect(-bw / 2, h * 0.18, bw * soc, h * 0.16);
         text(`${p.params.vNom}V`, -h * 0.06, Math.min(h * 0.32, w * 0.22));
+        if (c.st.on === false) {
+          // − lead lifted for service: grey it out and show the open lead
+          ctx.fillStyle = 'rgba(20,20,22,.55)';
+          ctx.fillRect(-w / 2, -h / 2, w, h);
+          ctx.fillStyle = '#ffcf1a';
+          ctx.font = `700 ${Math.max(8, Math.min(h * 0.22, 14))}px Barlow, sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.fillText('DISCONNECTED', 0, h * 0.42);
+        }
         break;
       }
       case 'pv': {
