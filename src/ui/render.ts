@@ -463,13 +463,17 @@ export class Renderer {
       ctx.lineTo(mx - 6, my + 6);
       ctx.stroke();
     }
-    if (w.removing) {
-      ctx.strokeStyle = '#e8251a';
-      ctx.setLineDash([4, 4]);
-      ctx.lineWidth = 2;
+    if (w.removing || w.repairing) {
+      ctx.strokeStyle = w.removing ? '#e8251a' : '#f2a900';
+      ctx.setLineDash([7, 5]);
+      ctx.lineWidth = 4;
       trace();
       ctx.stroke();
       ctx.setLineDash([]);
+      const q = pts.length > 2 ? 1 : 0;
+      const mx = (pts[q][0] + pts[q + 1][0]) / 2;
+      const my = (pts[q][1] + pts[q + 1][1]) / 2;
+      this.label(w.removing ? '✕ REMOVE' : 'REPLACE', mx, my - 8, '#fff', 'center', 11, true, w.removing ? '#e8251a' : '#b57d00');
     }
     // current flow: dots marching in the direction of conventional current
     if (ov.flow && !w.damaged && Math.abs(amps) > 0.003) {
@@ -556,7 +560,13 @@ export class Renderer {
     }
     if (c.st.locked) this.padlock(w / 2 - 2, -h / 2 - 2, Math.max(9, Math.min(16, s * 0.5)));
     ctx.restore();
-    if (s * Math.max(p.w, 1) > 34 && p.model !== 'house') this.label(c.name ?? p.short, x, y + h / 2 + 4, '#1e2418', 'center', s > 50 ? 12 : 11, true, 'rgba(255,255,255,.72)');
+    if (p.model !== 'house') {
+      // Tag (or the player's own label) so identical parts can be told apart.
+      const full = c.name ?? `${c.tag ?? ''} · ${p.short}`;
+      const txt = s * Math.max(p.w, 1) > 34 ? full : s > 12 ? (c.name ?? c.tag ?? '') : '';
+      if (txt) this.label(txt, x, y + h / 2 + 4, '#1e2418', 'center', s > 50 ? 12 : 11, true, 'rgba(255,255,255,.72)');
+    }
+    if (c.removing || c.replacing) this.label(c.removing ? '✕ REMOVE & SELL' : 'SWAP', x, y - h / 2 - 16, '#fff', 'center', 11, true, c.removing ? '#e8251a' : '#b57d00');
     if (p.model === 'house') this.label(c.name ?? 'House', x, y - h / 2 - 18, '#fff', 'center', 13, true, 'rgba(20,24,18,.75)');
   }
 

@@ -446,3 +446,44 @@ describe('editing the dispatch list', () => {
     expect(g.s.jobs).toContain(j);
   });
 });
+
+describe('part tags and labels', () => {
+  it('identical parts get distinct tags and job lists use them', () => {
+    const g = mk(1);
+    const a = place(g, 'bat12-100', 10, 10);
+    const b = place(g, 'bat12-100', 14, 10);
+    expect(a.tag).toMatch(/^BAT\d+$/);
+    expect(b.tag).toMatch(/^BAT\d+$/);
+    expect(a.tag).not.toBe(b.tag);
+    const w = wire(g, a, 'pos', b, 'pos', '4');
+    const job = g.s.jobs.find((j) => j.wireId === w.id)!;
+    const d = g.describeJob(job);
+    expect(d.verb).toBe('WIRE');
+    expect(d.text).toContain(`${a.tag} +`);
+    expect(d.text).toContain(`${b.tag} +`);
+  });
+
+  it('removal jobs are labelled REMOVE and renames show up everywhere', () => {
+    const g = mk(1);
+    const bat = g.ofModel('battery')[0];
+    const w = g.world.wires.find((x) => x.built && (x.a.c === bat.id || x.b.c === bat.id))!;
+    g.remove({ wireId: w.id });
+    const j = g.plannedJobs().find((x) => x.wireId === w.id)!;
+    g.setLabel(bat.id, 'Shop bank');
+    const d = g.describeJob(j);
+    expect(d.verb).toBe('REMOVE');
+    expect(d.text).toContain('Shop bank');
+    g.setLabel(bat.id, '   ');
+    expect(bat.name).toBeUndefined();
+    expect(g.describeJob(j).text).toContain(bat.tag!);
+  });
+
+  it('every part in a loaded save gets a tag, and tags are unique', () => {
+    const s = newState(3);
+    for (const c of s.world.comps) delete c.tag;
+    const g = new Game(JSON.parse(JSON.stringify(s)));
+    const tags = g.world.comps.map((c) => c.tag);
+    expect(tags.every(Boolean)).toBe(true);
+    expect(new Set(tags).size).toBe(tags.length);
+  });
+});

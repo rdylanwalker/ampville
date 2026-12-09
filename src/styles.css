@@ -268,3 +268,12 @@ ul.jobs li span, ul.brief li span { flex: 1; min-width: 0; }
 .jobctl button { width: 26px; height: 26px; padding: 0; font-size: 13px; line-height: 1; border: 1px solid var(--line); background: #fff; border-radius: 4px; cursor: pointer; }
 .jobctl button:hover { background: #fff6c8; }
 .jobctl button.x:hover { background: #fde7e9; color: var(--red); border-color: var(--red); }
+
+/* part tags and job verbs */
+.tagline { margin: 2px 0 6px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+.tagline .tag, b.verb { font: 700 11px/1 Barlow, sans-serif; letter-spacing: .04em; padding: 3px 6px; border-radius: 3px; background: #1e2418; color: #ffd21a; }
+.tagline input { flex: 1; min-width: 120px; font: inherit; padding: 3px 6px; border: 1px solid var(--line); border-radius: 4px; }
+b.verb { margin-right: 4px; background: #5b6b7a; color: #fff; }
+b.v-install, b.v-wire { background: #1f6fb2; }
+b.v-remove { background: #e8251a; }
+b.v-swap, b.v-repair, b.v-fix { background: #b57d00; }

@@ -145,7 +145,10 @@ export interface Comp {
   replacing?: boolean;
   /** Pre-placed scenery the player cannot remove (houses). */
   fixed?: boolean;
+  /** Player-chosen label (e.g. "House bank"); shown instead of the tag. */
   name?: string;
+  /** Short unique tag shown on the map and in job lists, e.g. BAT2, SW1. */
+  tag?: string;
   /** Ledger day the purchase was booked on (refunds go back to that day). */
   paidDay?: number;
   st: CompState;

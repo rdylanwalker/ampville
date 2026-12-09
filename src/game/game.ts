@@ -21,6 +21,14 @@ export const LEVEL_WAGE: Record<Level, number> = { apprentice: 18, journeyman: 3
 export const LEVEL_HIRE: Record<Level, number> = { apprentice: 0, journeyman: 250, master: 600 };
 const LOOSE_CHANCE: Record<Level, number> = { apprentice: 0.1, journeyman: 0.04, master: 0.01 };
 const LIVE_RISK: Record<Level, number> = { apprentice: 0.5, journeyman: 0.3, master: 0.15 };
+const TAG_BY_ID: Record<string, string> = { 'bus-pos': 'P', 'bus-neg': 'N', 'bus-gnd': 'G', disconnect: 'DS', led: 'LED' };
+const TAG_BY_MODEL: Record<string, string> = {
+  battery: 'BAT', load: 'L', switch: 'SW', fuse: 'F', breaker: 'CB', bus: 'BUS', rod: 'ROD', pv: 'PV', cc: 'CC',
+  charger: 'CHG', inverter: 'INV', genset: 'GEN', ats: 'ATS', panel120: 'PNL', dist240: 'PNL', spd: 'SPD', resistor: 'R', led: 'LED', house: 'H',
+};
+function tagPrefix(partId: string) {
+  return TAG_BY_ID[partId] ?? TAG_BY_MODEL[part(partId).model] ?? part(partId).model.slice(0, 3).toUpperCase();
+}
 /** Penalties (injuries, fires, fines) scale with the size of the business in each chapter. */
 const PENALTY_SCALE = [0.3, 0.5, 0.8, 1, 1];
 /** Bank credit line per chapter (before reputation adjustment). */
@@ -95,6 +103,8 @@ export class Game {
       this.rollCandidates();
       this.popup({ kind: 'chapter', title: `Chapter ${this.ch.num}: ${this.ch.title}`, body: this.ch.intro });
     }
+    // Tag pre-built chapter parts and parts from saves made before tags existed.
+    for (const c of s.world.comps) if (!c.tag) this.assignTag(c, s.world.comps);
     this.sol = this.sim.solve(this.env());
   }
 
@@ -266,6 +276,7 @@ export class Game {
     const err = this.placeCheck(partId, x, y);
     if (err) return err;
     const c: Comp = { id: this.newId('c'), part: partId, x, y, built: false, paidDay: this.day, st: initState(p) };
+    this.assignTag(c, this.world.comps);
     this.world.comps.push(c);
     this.book('Materials', -p.cost);
     this.s.jobs.push({ id: this.newId('j'), kind: 'install', compId: c.id, minutes: p.jobMin, progress: 0, status: 'planned', label: `Install ${p.short}` });
@@ -353,6 +364,54 @@ export class Game {
     this.s.jobs.push(job);
     this.changed();
     return job;
+  }
+  // ───────── labels and tags ─────────
+  /** Give a part a short unique tag (BAT1, SW2 ...) so players can tell identical parts apart. */
+  assignTag(c: Comp, comps: Comp[]) {
+    const pre = tagPrefix(c.part);
+    const used = new Set(comps.map((x) => x.tag));
+    let n = 1;
+    while (used.has(`${pre}${n}`)) n++;
+    c.tag = `${pre}${n}`;
+  }
+  /** What the player calls this part: their own label, else its tag. */
+  compLabel(c: Comp | undefined) {
+    if (!c) return '?';
+    return c.name ?? c.tag ?? part(c.part).short;
+  }
+  termText(r: TermRef) {
+    const t = termDef(this.comp(r.c)?.part ?? '', r.t);
+    return !t ? r.t : t.label === '•' ? r.t.toUpperCase() : t.label;
+  }
+  endText(r: TermRef) {
+    return `${this.compLabel(this.comp(r.c))} ${this.termText(r)}`;
+  }
+  wireText(w: Wire) {
+    return `${gauge(w.gauge).label}: ${this.endText(w.a)} → ${this.endText(w.b)}`;
+  }
+  /** Rename a part. An empty name goes back to the automatic tag. */
+  setLabel(id: string, text: string) {
+    const c = this.comp(id);
+    if (!c) return;
+    const t = text.replace(/[<>]/g, '').trim().slice(0, 24);
+    if (!t || t === c.tag) delete c.name;
+    else c.name = t;
+    this.changed();
+  }
+  /** Job description built from current tags and labels, so renames show up everywhere. */
+  describeJob(j: Job): { verb: string; text: string } {
+    const c = j.compId ? this.comp(j.compId) : undefined;
+    const w = j.wireId ? this.wire(j.wireId) : undefined;
+    const cname = c ? `${part(c.part).short} ${this.compLabel(c)}` : '';
+    switch (j.kind) {
+      case 'install': return { verb: 'INSTALL', text: cname || j.label };
+      case 'wire': return { verb: 'WIRE', text: w ? this.wireText(w) : j.label };
+      case 'unwire': return { verb: 'REMOVE', text: w ? `wire ${this.wireText(w)}` : j.label };
+      case 'remove': return { verb: 'REMOVE', text: c ? `${cname} (sell ≈ $${this.resaleValue(c)})` : j.label };
+      case 'repair-wire': return { verb: 'REPAIR', text: w ? `wire ${this.wireText(w)}` : j.label };
+      case 'retorque': return { verb: 'FIX', text: w ? `Re-torque ${this.wireText(w)}` : j.label };
+      default: return { verb: j.kind === 'refuel' ? 'FUEL' : j.kind === 'service' || j.kind === 'clean' ? 'SERVICE' : 'SWAP', text: c ? `${j.label} — ${this.compLabel(c)}` : j.label };
+    }
   }
   /** A job can be changed until a worker has started on it. */
   jobEditable(j: Job) {

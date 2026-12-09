@@ -203,6 +203,9 @@ export class Hud {
 
   // ───────── tabs ─────────
   renderTab(force = false) {
+    // Do not redraw under the player's cursor while they are typing in the panel.
+    const ae = document.activeElement as HTMLElement | null;
+    if (!force && ae?.matches('input[type="text"], input:not([type]), textarea') && ae.closest('#panel')) return;
     if (force) delete this.last.panel;
     const html =
       this.tab === 'inspect' ? this.inspectTab()
@@ -227,7 +230,7 @@ export class Hud {
     }
     const jobs = this.g.s.jobs;
     return `<p class="muted">Click a part or wire to see its live readings and controls. Hover a terminal to see what it is.</p>
-      <h3>Work orders</h3>${jobs.length ? `<ul class="jobs">${jobs.map((j) => `<li class="${j.status}" data-hl="${j.compId ?? ''},${j.wireId ?? ''}"><span>${esc(clean(j.label))}</span><em>${j.status === 'planned' ? 'planned' : j.status === 'active' ? `${Math.round(j.progress * 100)}%` : j.workerId ? 'starting' : 'queued'}</em>${this.jobCtl(j)}</li>`).join('')}</ul><p class="muted">Crews take jobs from the top. Use ↑ ↓ to change the order, ✕ to cancel a job that has not started (purchases are refunded).</p>` : '<p class="muted">None. Place parts and wires, then dispatch the crew.</p>'}
+      <h3>Work orders</h3>${jobs.length ? `<ul class="jobs">${jobs.map((j) => `<li class="${j.status}" data-hl="${j.compId ?? ''},${j.wireId ?? ''}">${this.jobText(j)}<em>${j.status === 'planned' ? 'planned' : j.status === 'active' ? `${Math.round(j.progress * 100)}%` : j.workerId ? 'starting' : 'queued'}</em>${this.jobCtl(j)}</li>`).join('')}</ul><p class="muted">Crews take jobs from the top. Use ↑ ↓ to change the order, ✕ to cancel a job that has not started (purchases are refunded).</p>` : '<p class="muted">None. Place parts and wires, then dispatch the crew.</p>'}
       <h3>Colour code</h3><ul class="legend">
         <li><i style="background:#d7263d"></i>DC positive (+), or 240 V second hot</li><li><i style="background:#1d1d1f"></i>DC negative (−); in AC wiring, black is a HOT wire</li>
         <li><i style="background:#f4f4f0;border:1px solid #888"></i>AC neutral (grounded conductor)</li><li><i style="background:#2e9e5b"></i>Equipment ground</li>
@@ -280,7 +283,7 @@ export class Hud {
     const terms = p.terminals.map((t) => `<li><i style="background:${t.role === 'pass' ? '#b9873f' : `var(--r-${t.role})`}"></i><b>${esc(t.label === '•' ? t.id.toUpperCase() : t.label)}</b> ${esc(ROLE_NAME[t.role])}${t.hint ? ` · <span class="muted">${esc(t.hint)}</span>` : ''}</li>`).join('');
     const status = r && c.built ? clean(r.status) : c.built ? '—' : 'Planned: dispatch the crew to install it';
     const bad = !!st.damaged || /!|fault|BACK|REVER|OVER|blown|tripp/i.test(status);
-    return `<div class="insp-head"><canvas data-thumb="${p.id}" width="88" height="64"></canvas><div><h2>${esc(c.name ?? p.name)}</h2><p class="status ${bad ? 'bad' : r?.ok ? 'ok' : ''}">${esc(st.damaged ? `Damaged: ${clean(String(st.damaged))}` : status)}</p>${r?.warn ? `<p class="status bad">${esc(clean(r.warn))}</p>` : ''}</div></div>
+    return `<div class="insp-head"><canvas data-thumb="${p.id}" width="88" height="64"></canvas><div><h2>${esc(c.name ?? p.name)}</h2><p class="tagline"><span class="tag">${esc(c.tag ?? '')}</span>${c.name ? ` ${esc(p.name)}` : ''} <input id="label" maxlength="24" placeholder="Rename (e.g. House bank)" value="${esc(c.name ?? '')}" aria-label="Label for this part"></p><p class="status ${bad ? 'bad' : r?.ok ? 'ok' : ''}">${esc(st.damaged ? `Damaged: ${clean(String(st.damaged))}` : status)}</p>${r?.warn ? `<p class="status bad">${esc(clean(r.warn))}</p>` : ''}</div></div>
       ${rows.length ? `<table class="kv">${rows.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join('')}</table>` : ''}
       ${settings ? `<div class="settings">${settings}</div>` : ''}
       ${ctl.length ? `<div class="ctl">${ctl.join('')}</div>` : ''}
@@ -294,7 +297,7 @@ export class Hud {
     const g = this.g;
     const gs = gauge(w.gauge);
     const r = g.sol?.wire.get(w.id);
-    const end = (t: { c: string; t: string }) => { const c = g.comp(t.c); return c ? `${part(c.part).short} ${termDef(c.part, t.t)?.label ?? t.t}` : '?'; };
+    const end = (t: { c: string; t: string }) => { const c = g.comp(t.c); return c ? `${g.compLabel(c)} (${part(c.part).short}) ${g.termText(t)}` : '?'; };
     const amps = Math.abs(r?.i ?? 0);
     const pct = amps / gs.ampacity;
     const rows: [string, string][] = [
@@ -326,7 +329,7 @@ export class Hud {
     const ws = g.s.workers;
     const job = (id?: string) => g.s.jobs.find((j) => j.id === id);
     return `<h3>Your crew</h3>${ws.length ? ws.map((w) => `<div class="card worker"><i style="background:hsl(${w.hue},55%,45%)"></i><div><b>${esc(w.name)}</b> <small>${w.level} · $${w.wage}/h</small>
-      <p class="muted">${w.status === 'working' ? `Working: ${esc(clean(job(w.jobId)?.label ?? ''))}` : w.status === 'walking' ? 'On the way' : w.status === 'injured' ? 'Injured, off work' : w.status === 'training' ? 'At training' : w.status === 'contract' ? `On a service call, back at ${clockStr(w.until ?? 0)}` : 'Idle at the truck'} · ${w.jobsDone} jobs · ${w.incidents} incidents</p></div>
+      <p class="muted">${w.status === 'working' ? `Working: ${esc(clean(((j) => (j ? `${g.describeJob(j).verb.toLowerCase()} ${g.describeJob(j).text}` : ''))(job(w.jobId))))}` : w.status === 'walking' ? 'On the way' : w.status === 'injured' ? 'Injured, off work' : w.status === 'training' ? 'At training' : w.status === 'contract' ? `On a service call, back at ${clockStr(w.until ?? 0)}` : 'Idle at the truck'} · ${w.jobsDone} jobs · ${w.incidents} incidents</p></div>
       <div class="ctl">${w.status === 'idle' ? `<button data-contract="${w.id}" title="Earn money doing work for other customers; they are away for ${CONTRACT_MIN / 60} hours">Service call (+${fmtMoney(CONTRACT_PAY[w.level])})</button>` : ''}${w.level !== 'master' && w.status === 'idle' ? `<button data-train="${w.id}">Train (${fmtMoney(w.level === 'apprentice' ? 600 : 1500)})</button>` : ''}<button data-dismiss="${w.id}">Dismiss</button></div></div>`).join('') : '<p class="muted">No one hired yet.</p>'}
       <p class="muted">Short on cash? Idle workers can take paid service calls for other customers. Wages are still paid while they are away, but the fee covers them several times over.</p>
       <h3>Hiring</h3><p class="muted">Apprentices are cheap but slower, more likely to leave a loose lug, and more likely to get hurt on live work. Masters cost more and rarely slip.</p>
@@ -439,15 +442,20 @@ export class Hud {
     this.showModal(
       `<header class="${live.length ? 'bad' : 'info'}"><h2>Job briefing</h2></header>
       <div class="body"><p>${b.length} job${b.length > 1 ? 's' : ''} for ${idle} available worker${idle === 1 ? '' : 's'}. Before you send anyone, check which jobs touch <b>energized</b> conductors.</p>
-      <ul class="brief">${b.map(({ job, live, short }) => `<li class="${short || live >= 50 ? 'live' : live > 1 ? 'warm' : ''}" data-hl="${job.compId ?? ''},${job.wireId ?? ''}"><span>${esc(clean(job.label))}</span><em>${short ? 'SHORT CIRCUIT' : live >= 50 ? `LIVE ${live.toFixed(0)} V` : live > 1 ? `ENERGIZED ${live.toFixed(1)} V` : 'de-energized'}</em>${this.jobCtl(job)}</li>`).join('')}</ul>
+      <ul class="brief">${b.map(({ job, live, short }) => `<li class="${short || live >= 50 ? 'live' : live > 1 ? 'warm' : ''}" data-hl="${job.compId ?? ''},${job.wireId ?? ''}">${this.jobText(job)}<em>${short ? 'SHORT CIRCUIT' : live >= 50 ? `LIVE ${live.toFixed(0)} V` : live > 1 ? `ENERGIZED ${live.toFixed(1)} V` : 'de-energized'}</em>${this.jobCtl(job)}</li>`).join('')}</ul>
       <p class="muted">Crews work from the top of the list. ↑ ↓ change the order; ✕ cancels a step (and refunds it). Cancelling a new part also cancels the wires planned to it.</p>
       ${b.some((x) => x.short) ? `<p class="warnbox"><b>This plan contains a short circuit.</b> When the marked wire is connected, + and − (or hot and neutral) will be joined with nothing in between. Hundreds of amps will flow: the crew member landing it can be burned, and the wire can catch fire. Check that every load sits BETWEEN the two sides.</p>` : ''}
       ${live.length ? `<p class="warnbox"><b>${live.length} job${live.length > 1 ? 's are' : ' is'} live at 50 V or more.</b> A worker touching it risks shock or arc flash, and you pay medical bills and workers' comp. Switch off the upstream disconnect or breaker and apply your lock (Lock tool) first.</p>` : ''}
-      ${mild.length ? `<p class="muted"><b>ENERGIZED</b> jobs (under 50 V) cannot shock through skin, so you <b>may</b> send the crew. But a slipped wrench can still short a battery and cause an arc. The professional habit: ${this.g.built('battery').length ? 'select the battery → <b>Disconnect</b>, then Lock it' : 'switch off and lock the device that feeds the circuit'}, and reconnect when the work is done.</p>` : ''}
+      ${mild.length ? `<p class="muted"><b>ENERGIZED</b> jobs (under 50 V) cannot shock through skin, so you <b>may</b> send the crew. But a slipped wrench can still short a battery and cause an arc. The professional habit: ${this.g.ofModel('battery').length ? 'select the battery → <b>Disconnect</b>, then Lock it' : 'switch off and lock the device that feeds the circuit'}, and reconnect when the work is done.</p>` : ''}
       <button class="chip" data-concept="lockout-tagout">Learn: lockout/tagout</button></div>
       <footer><button data-close>Not yet</button><button class="primary ${live.length ? 'danger' : ''}" data-act="dispatch">${live.length ? 'Send anyway' : 'Send the crew'}</button></footer>`,
       'brief',
     );
+  }
+  /** Job line: a coloured verb chip plus a description using the parts' tags. */
+  jobText(j: Job) {
+    const d = this.g.describeJob(j);
+    return `<span><b class="verb v-${d.verb.toLowerCase()}">${d.verb}</b> ${esc(clean(d.text))}</span>`;
   }
   /** Reorder / cancel buttons for a job that has not started yet. */
   jobCtl(j: Job) {
@@ -560,6 +568,7 @@ export class Hud {
     const id = this.host.ov.sel?.comp;
     if (t.id === 'gauge-pick') { this.host.ov.gauge = t.value; return this.toolbar(); }
     if (!id) return;
+    if (t.id === 'label') { g.setLabel(id, t.value); (t as HTMLInputElement).blur(); return this.renderTab(true); }
     if (t.id === 'rating') return g.setRating(id, +t.value);
     if (t.id === 'bonded') return g.setBonded(id, (t as HTMLInputElement).checked);
     if ((t as HTMLElement).dataset.brate !== undefined) return g.setBranch(id, +(t as HTMLElement).dataset.brate!, { rating: +t.value });
