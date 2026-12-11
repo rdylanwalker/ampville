@@ -109,6 +109,8 @@ const passThrough = (c: Comp, t: string): string[] => {
 /** Parts a conductor run passes straight through (series devices and bus bars). */
 const IN_LINE = new Set(['fuse', 'breaker', 'switch', 'bus']);
 const inLine = (c: Comp, t: string): string[] => (IN_LINE.has(model(c)) ? part(c.part).terminals.map((x) => x.id).filter((x) => x !== t) : []);
+/** Consumers: their neutral carries load current home and is never a bonding point. */
+const isConsumer = (c: Comp) => ['load', 'house'].includes(model(c));
 const isHotRole = (r?: Role) => r === 'pos' || r === 'line' || r === 'line2';
 const isReturnRole = (r?: Role) => r === 'neg' || r === 'neutral';
 /** A terminal where energy originates: the wire there is on the line side of any fuse. */
@@ -141,6 +143,42 @@ interface Feed {
   rating: number;
   ocpd: string;
   label: string;
+}
+
+/** Switches, fuses and breakers whose both sides lead only to return conductors (AC neutral or DC negative). */
+function returnBreaks(g: Graph): { c: Comp; neutral: boolean; negative: boolean }[] {
+  const sideRoles = (c: Comp, t: string) => {
+    const roles = new Set<Role>();
+    let any = false;
+    g.walk({ c: c.id, t }, (x, tt) => (x.id === c.id ? [] : inLine(x, tt)), (x, tt, via) => {
+      if (x.id === c.id) return via ? false : undefined;
+      if (via) any = true;
+      if (IN_LINE.has(model(x)) && model(x) !== 'bus') return undefined;
+      const r = roleOf(x, tt);
+      if (r) roles.add(r);
+      return model(x) === 'bus' ? undefined : false;
+    });
+    return { roles, any };
+  };
+  const found: { c: Comp; neutral: boolean; negative: boolean }[] = [];
+  for (const c of [...g.comps.values()].filter((x) => ['switch', 'fuse', 'breaker'].includes(model(x)))) {
+    const [a, b] = part(c.part).terminals.map((t) => sideRoles(c, t.id));
+    if (!a?.any || !b?.any) continue;
+    const all = new Set([...a.roles, ...b.roles]);
+    if ([...all].some(isHotRole)) continue;
+    const neutral = all.has('neutral');
+    const negative = all.has('neg');
+    if (neutral || negative) found.push({ c, neutral, negative });
+  }
+  return found;
+}
+
+/** Either side of this part is in a conductive group with a path to earth. */
+function dcNegGrounded(sol: Solution, c: Comp) {
+  return part(c.part).terminals.some((t) => {
+    const n = sol.nodeOf.get(tkey(c.id, t.id));
+    return n !== undefined && sol.grounded.has(sol.group[n]);
+  });
 }
 
 export function inspect(world: World, sol: Solution | null, opts: { chapter?: number } = {}): Violation[] {
@@ -366,29 +404,12 @@ export function inspect(world: World, sol: Solution | null, opts: { chapter?: nu
   }
 
   // 3. Switches go in the hot / positive conductor; nothing may open an AC neutral.
-  const sideRoles = (c: Comp, t: string) => {
-    const roles = new Set<Role>();
-    let any = false;
-    g.walk({ c: c.id, t }, (x, tt) => (x.id === c.id ? [] : inLine(x, tt)), (x, tt, via) => {
-      if (x.id === c.id) return via ? false : undefined;
-      if (via) any = true;
-      if (IN_LINE.has(model(x)) && model(x) !== 'bus') return undefined;
-      const r = roleOf(x, tt);
-      if (r) roles.add(r);
-      return model(x) === 'bus' ? undefined : false;
-    });
-    return { roles, any };
-  };
-  for (const c of comps.filter((x) => ['switch', 'fuse', 'breaker'].includes(model(x)))) {
-    const [a, b] = part(c.part).terminals.map((t) => sideRoles(c, t.id));
-    if (!a?.any || !b?.any) continue;
-    const all = new Set([...a.roles, ...b.roles]);
-    if ([...all].some(isHotRole)) continue;
-    const neutral = all.has('neutral');
-    const negative = all.has('neg');
-    if (!neutral && !negative) continue;
+  //    404.2(B) is about the GROUNDED conductor: a switch in the negative of a floating DC
+  //    system is only bad practice, so it goes to the advisor (advise()) instead.
+  for (const { c, neutral } of returnBreaks(g)) {
     if (c.part === 'switch') {
-      out.push({ id: 'switch-neg', ref: 'NEC 404.2(B)', title: neutral ? 'Switch in the neutral wire' : 'Switch in the negative / neutral wire', detail: neutral ? 'This switch opens the white neutral. With it off, the light is dark but its wiring is still connected to the hot wire — "off" but still live. Switch the hot (black/red) conductor instead.' : 'With the switch off, the load is still connected to the positive side — it is "off" but still energized. Switch the positive (hot) conductor instead.', fine: 100, comps: [c.id], concept: 'switch-hot-leg' });
+      if (!neutral && sol && !dcNegGrounded(sol, c)) continue;
+      out.push({ id: 'switch-neg', ref: 'NEC 404.2(B)', title: neutral ? 'Switch in the neutral wire' : 'Switch in the grounded negative wire', detail: neutral ? 'This switch opens the white neutral. With it off, the light is dark but its wiring is still connected to the hot wire — "off" but still live. Switch the hot (black/red) conductor instead.' : 'This negative is grounded, so it may not be switched. With the switch off, the load is still connected to the positive side — it is "off" but still energized. Switch the positive (hot) conductor instead.', fine: 100, comps: [c.id], concept: 'switch-hot-leg' });
     } else if (neutral) {
       out.push({ id: 'neutral-break', ref: model(c) === 'switch' ? 'NEC 404.2(B)' : 'NEC 240.22', title: `${short(c)} in an AC neutral`, detail: `The neutral (white) wire must never be fused, switched or broken by itself. If this ${short(c)} opens, the load stops — but it stays connected to the live hot wire, and other circuits' neutral current can be forced through the load. Protect and switch the hot wire instead${model(c) === 'breaker' || c.part === 'fuse-t' || c.part === 'disconnect' ? ' (and this DC-rated part does not belong in an AC circuit at all)' : ''}.`, fine: 150, comps: [c.id], concept: 'switch-hot-leg' });
     }
@@ -468,7 +489,8 @@ export function inspect(world: World, sol: Solution | null, opts: { chapter?: nu
     }
   }
 
-  // 4b. Grounding conductor sizes: EGC per NEC 250.122, GEC to a rod ≥ 6 AWG (250.66(A)).
+  // 4b. Grounding conductor sizes: EGC per NEC 250.122. A GEC to a rod may be 8 AWG (250.66(A)),
+  //     but only inside conduit or armor (250.64(B)); exposed runs, all of ours, need 6 AWG.
   const egcDone = new Set<string>();
   const bondTarget = (c: Comp, t: string) => isBondNode(tkey(c.id, t));
   const groundPass = () => [] as string[];
@@ -492,7 +514,7 @@ export function inspect(world: World, sol: Solution | null, opts: { chapter?: nu
     if (!rod || !other || roleOf(other, ot) !== 'ground') continue;
     if (!['panel120', 'dist240', 'bus', 'inverter', 'genset', 'rod'].includes(model(other))) continue; // frame-to-rod wires are EGCs
     if (sizeRank(w.gauge) >= sizeRank('6')) continue;
-    out.push({ id: 'gec-size', ref: 'NEC 250.66(A)', title: 'Ground-rod wire too small', detail: `The grounding-electrode conductor from the ${short(other)} to the ground rod must be at least 6 AWG copper; this one is ${awg(w.gauge)}. It has to survive lightning and fault currents and is often exposed to damage.`, fine: 100, wires: [w.id], comps: [rod.id, other.id], concept: 'grounding' });
+    out.push({ id: 'gec-size', ref: 'NEC 250.64(B)', title: 'Ground-rod wire too small', detail: `The grounding-electrode conductor from the ${short(other)} to the ground rod runs exposed, so it must be at least 6 AWG copper; this one is ${awg(w.gauge)}. 8 AWG is allowed only inside conduit or armor. It has to survive lightning, fault currents and physical damage.`, fine: 100, wires: [w.id], comps: [rod.id, other.id], concept: 'grounding' });
   }
 
   // 5. Exactly one neutral-to-ground bond per AC system, at the first panel / source.
@@ -519,6 +541,7 @@ export function inspect(world: World, sol: Solution | null, opts: { chapter?: nu
     let wireBonds = 0;
     for (const k of nTerms) {
       const [cid, tid] = k.split('.');
+      if (isConsumer(g.comps.get(cid)!)) continue; // a load's neutral on ground is cited in 8b, not counted as a bond
       for (const w of g.wiresAt(cid, tid)) {
         const o = g.other(w, cid, tid);
         if (roleOf(g.comps.get(o.c)!, o.t) === 'ground') wireBonds++;
@@ -624,6 +647,16 @@ export function inspect(world: World, sol: Solution | null, opts: { chapter?: nu
     const o = hot(ra) ? { c: cb, t: w.b.t, r: rb } : { c: ca, t: w.a.t, r: ra };
     out.push({ id: 'hot-to-neutral', ref: 'NEC 200.11 / 250.142(B)', title: o.r === 'ground' ? 'Hot wire landed on a ground terminal' : 'Hot wire landed on a neutral terminal', detail: `A wire joins the ${short(h.c)}'s hot ${h.t} to the ${short(o.c)}'s ${o.r} terminal ${o.t}. ${o.r === 'ground' ? 'That is a dead short through the safety ground — or a live metal case.' : 'Neutral terminals expect ~0 V; a hot there puts the wrong voltage on everything that trusts the neutral (and on 240 V service, 240 V across 120 V loads).'} Hots go to hot terminals (L, L1, L2, branch breakers).`, fine: 250, wires: [w.id], comps: [h.c.id, o.c.id], concept: 'distribution-voltage' });
   }
+  //     A consumer's neutral may not land on ground either: that is a neutral-to-ground bond
+  //     downstream of the service, and its return current then rides the green wires (250.142(B)).
+  for (const w of g.world.wires) {
+    if (!g.wiresAt(w.a.c, w.a.t).includes(w)) continue; // not built
+    const ends = [{ c: g.comps.get(w.a.c)!, t: w.a.t }, { c: g.comps.get(w.b.c)!, t: w.b.t }];
+    const n = ends.find((e) => isConsumer(e.c) && roleOf(e.c, e.t) === 'neutral');
+    const gnd = ends.find((e) => e !== n && roleOf(e.c, e.t) === 'ground');
+    if (!n || !gnd) continue;
+    out.push({ id: 'neutral-on-ground', ref: 'NEC 250.24(A)(5) / 250.142(B)', title: 'Neutral landed on a ground terminal', detail: `The ${short(n.c)}'s neutral wire goes to the ${short(gnd.c)}'s ground terminal. Its return current now flows on the green ground wires and metal cases instead of the white neutral, and a broken ground would leave them live. Land the neutral on the N bar.`, fine: 200, wires: [w.id], comps: [n.c.id, gnd.c.id], concept: 'ngbond' });
+  }
   // 8c. A generator must connect its neutral: without it, 120 V loads see a floating, unbalanced
   //     voltage the moment it takes over (NEC 250.30 / 702).
   for (const c of comps) {
@@ -642,20 +675,41 @@ export function inspect(world: World, sol: Solution | null, opts: { chapter?: nu
   }
 
   // 10. Fuse voltage rating (NEC 110.9 / 690.9(D)): blade fuses are rated 32 V DC.
-  const bankVolts = (b: Comp) => {
+  /** The series string a battery belongs to: its members, total nominal volts and internal resistance. */
+  const bankString = (b: Comp) => {
     const seen = new Set<string>([b.id]);
     const q = [b];
     let v = 0;
+    let r = 0;
     while (q.length) {
       const x = q.shift()!;
       v += part(x.part).params.vNom as number;
+      r += part(x.part).params.rint as number;
       for (const [t, want] of [['neg', 'pos'], ['pos', 'neg']] as const) for (const w of g.wiresAt(x.id, t)) {
         const o = g.other(w, x.id, t);
         const oc = g.comps.get(o.c)!;
         if (model(oc) === 'battery' && o.t === want && !seen.has(oc.id)) { seen.add(oc.id); q.push(oc); }
       }
     }
-    return v;
+    return { v, r, key: [...seen].sort().join(',') };
+  };
+  const bankVolts = (b: Comp) => bankString(b).v;
+  /** Battery strings whose + reaches this terminal through wires, bus bars and in-line parts (not loads). */
+  const stringsAt = (start: { c: string; t: string }, skip: string, pass: (c: Comp, t: string) => string[]) => {
+    const strings = new Map<string, { v: number; r: number; bats: Comp[] }>();
+    g.walk(start, (x, t) => (x.id === skip ? [] : pass(x, t)), (x, t, via) => {
+      if (x.id === skip) return via ? false : undefined;
+      if (model(x) === 'battery') {
+        if (t !== 'pos') return false;
+        const s = bankString(x);
+        const e = strings.get(s.key) ?? { v: s.v, r: s.r, bats: [] };
+        e.bats.push(x);
+        strings.set(s.key, e);
+        return undefined; // parallel jumpers continue from this + post
+      }
+      return pass(x, t).length || model(x) === 'bus' ? undefined : false;
+    });
+    return [...strings.values()];
   };
   for (const f of comps.filter((c) => model(c) === 'fuse' && part(c.part).params.kind === 'blade')) {
     let volts = 0;
@@ -671,6 +725,48 @@ export function inspect(world: World, sol: Solution | null, opts: { chapter?: nu
       return IN_LINE.has(m) ? undefined : false;
     });
     if (volts > 32) out.push({ id: 'fuse-volt', ref: 'NEC 110.9 / 240.60', title: 'Fuse not rated for this voltage', detail: ac ? 'Automotive blade fuses are rated only 32 V DC. On a 120 V AC circuit the fuse may not be able to stop the arc when it blows. Use a breaker in the panel instead.' : `Automotive blade fuses are rated only 32 V DC, but this circuit runs at about ${volts.toFixed(0)} V. When it blows, the arc inside may keep burning instead of stopping the current. Use a Class-T fuse or a DC breaker rated for the system voltage.`, fine: 150, comps: [f.id], concept: 'fuses' });
+  }
+
+  // 11. Interrupting rating (NEC 110.9): the first fuse or breaker off a battery bank must be able
+  //     to stop the bank's short-circuit current. Each string adds about V ÷ R_internal.
+  if ((opts.chapter ?? 0) >= 3) {
+    for (const d of comps.filter((c) => isOcp(c) && part(c.part).params.aic)) {
+      const aic = part(d.part).params.aic as number;
+      let isc = 0;
+      for (const t of ['a', 'b']) for (const s of stringsAt({ c: d.id, t }, d.id, (x, tt) => (['switch', 'bus'].includes(model(x)) ? inLine(x, tt) : []))) isc += s.v / s.r;
+      if (isc <= aic) continue;
+      out.push({ id: 'aic', ref: 'NEC 110.9', title: `${short(d)} can't interrupt the battery's fault current`, detail: `A short here would draw about ${Math.round(isc / 100) * 100} A from the battery bank, but this ${short(d)} can only interrupt ${aic.toLocaleString()} A. Past that, the arc keeps burning across the blown element. Protect the bank with a Class-T fuse (20 kA) or a DC breaker (10 kA).`, fine: 200, comps: [d.id], concept: 'fuses' });
+    }
+  }
+
+  // 12. PV must charge a battery through a charge controller (NEC 690.72).
+  for (const pv of comps.filter((c) => model(c) === 'pv')) {
+    const hit = stringsAt({ c: pv.id, t: 'pos' }, pv.id, inLine);
+    if (!hit.length) continue;
+    out.push({ id: 'pv-no-cc', ref: 'NEC 690.72', title: 'Solar panel wired straight to a battery', detail: 'Nothing regulates the charge: on a sunny day with low loads the panels keep pushing current until the battery is overcharged, boils (lead-acid) or trips its BMS (lithium). Run the panels through a charge controller.', fine: 200, comps: [pv.id, ...hit.flatMap((x) => x.bats.map((b) => b.id))], concept: 'charge-controller' });
+  }
+
+  // 13. Batteries in parallel must have the same voltage (NEC 480.4 / 110.3(B)).
+  const mixDone = new Set<string>();
+  const vClass = (v: number) => (v > 40 ? 48 : v > 20 ? 24 : 12);
+  for (const b of comps.filter((c) => model(c) === 'battery')) {
+    if (mixDone.has(b.id)) continue;
+    const strs = stringsAt({ c: b.id, t: 'pos' }, '', inLine);
+    for (const x of strs) for (const y of x.bats) mixDone.add(y.id);
+    const classes = [...new Set(strs.map((x) => vClass(x.v)))];
+    if (classes.length < 2) continue;
+    out.push({ id: 'bat-mix', ref: 'NEC 480.4 / 110.3(B)', title: 'Batteries of different voltage in parallel', detail: `Their + terminals are joined, but they are ${classes.sort((p, q) => p - q).map((v) => `${v} V`).join(' and ')} banks. The higher one dumps current into the lower one, limited only by their internal resistance. Keep each voltage on its own bus.`, fine: 250, comps: strs.flatMap((x) => x.bats.map((y) => y.id)), concept: 'series-parallel-batteries' });
+  }
+
+  // 14. A dwelling service needs a surge protective device (NEC 230.67). Simplified: one grounded
+  //     SPD anywhere on the system feeding the house.
+  for (const h of comps.filter((c) => model(c) === 'house')) {
+    if (!g.wiresAt(h.id, 'L1').length && !g.wiresAt(h.id, 'L2').length) continue;
+    let ok = false;
+    g.walk({ c: h.id, t: 'L1' }, (x, t) => part(x.part).terminals.map((q) => q.id).filter((q) => q !== t), (x) => {
+      if (model(x) === 'spd' && g.wiresAt(x.id, 'G').length) ok = true;
+    });
+    if (!ok) out.push({ id: 'spd-service', ref: 'NEC 230.67', title: `${short(h)}: no surge protective device`, detail: 'A dwelling service must have an SPD at its panel, with its ground lead wired to the grounding system. Without one, a lightning surge on the long service conductors goes straight into the inverter and appliances.', fine: 150, comps: [h.id], concept: 'lightning-spd' });
   }
   return out;
 }
@@ -700,6 +796,10 @@ function groupNominal(world: World, sol: Solution, g: number): number {
 
 export function advise(world: World, sol: Solution): Advice[] {
   const out: Advice[] = [];
+  for (const { c, neutral } of returnBreaks(new Graph(world))) {
+    if (c.part !== 'switch' || neutral || dcNegGrounded(sol, c)) continue;
+    out.push({ kind: 'safety', title: `${part(c.part).short} in the negative wire`, detail: 'With the switch off, the load is still connected to the positive side, so it is "off" but still energized. This DC system is not grounded, so code does not forbid it, but switch the positive conductor instead.', comps: [c.id], concept: 'switch-hot-leg' });
+  }
   for (const w of world.wires) {
     if (!w.built || w.damaged) continue;
     const r = sol.wire.get(w.id);

@@ -42,44 +42,44 @@ sure counted as improvements, so I left them for you to decide.
     - the grounding lesson on inverters;
     - lockout wording.
 
-## For your review
+## Review decisions (2026-12-10)
 
-### From the expert (electrician/engineer) playthrough
+The seven open questions from the expert (electrician/engineer) playthrough, each with what was
+decided.
 
-These are physics or code-rule questions I left alone, because each is a judgment call or a
-larger change:
-
-1. **Fuse overload curve is fast.** A fuse at 1.28× its rating opens in about 23 s, and at
-   1.5× in about 10 s. Real UL 248 fuses carry 135 % for minutes. Faster trips teach the
-   lesson quickly, so this may be a deliberate game choice. Your call.
-2. **Over-panelled MPPT.** A 30 A controller with 800 W of panels on a 12 V battery reads
-   512 W in and about 390 W out, and books the difference as "loss". A real controller
-   curtails the panels instead. The fix belongs in the controller's solver stamp (input
-   power = output ÷ efficiency once the current is clamped). I tried a tracker-only fix; it
-   was not enough and I reverted it. The change touches solver convergence, which was hard
-   to get stable, so it needs a careful pass.
-3. **Two separate 120 V inverters sharing a neutral, feeding L1 and L2, are destroyed as
-   "hots tied together".** The connectivity check passes through the house's 240 V load. Real
-   unsynchronised inverters give a wandering L1–L2 voltage, not a dead short. It's an edge
-   case; the fix is to join hots only through low-impedance parts.
-4. **"PV before battery" destroys an MPPT 50 % of the time** even at 46 V, well under its
-   100 V limit. The real risk is wrong 12/24 V auto-detection. A PWM controller fed 46 V
-   (over its 30 V limit) is never destroyed, because the battery clamps it.
+1. **Fuse overload curve is fast.** *Kept as is.* The curve is realistic for blade fuses
+   (ISO 8820: 0.15–5 s at 2×) and fast for Class-T, but quick trips teach the lesson. This is a
+   deliberate simplification.
+2. **Over-panelled MPPT.** *Fixed.* The tracker now curtails the panels while the output is at
+   its current limit in bulk, not only in absorb mode. A 30 A controller with 800 W of panels on
+   12 V now draws about 404 W from PV for 388 W out, instead of 770 W in and 380 W "lost". It
+   needed no solver change.
+3. **Two 120 V inverters on L1/L2 destroyed as "hots tied".** *Fixed.* The hot-tie and DC-on-AC
+   checks now join terminals only through elements of 2 Ω or less (wires, switches, breakers,
+   fuses), never through a 240 V load. The house then reports both legs on the same phase.
+   The Engineer's review uses the same check.
+4. **"PV before battery" destroyed an MPPT on a coin flip.** *Replaced.* There's no random damage
+   now. An auto 12/24 V MPPT woken by more than 30 V of PV latches 24 V and refuses a 12 V
+   battery until both PV and battery are disconnected. Fixed-voltage controllers get the lesson
+   popup.
 5. **Code-rule strictness.**
-   - A switch in a DC negative is flagged under NEC 404.2(B), which is written for AC
-     premises wiring.
-   - The 240.21(B)(1) 10-ft tap rule isn't recognised.
-   - The 6 AWG GEC minimum is stricter than 250.66(A), which allows 8 AWG.
-   - 110.14(C) would put circuits ≤ 100 A on the 60 °C ampacity column (8 AWG = 40 A).
-   - All of these are deliberate simplifications or honest gaps; it's your call how strict
-     the game should be.
-6. **Not modelled (ideas):**
-   - interrupting rating of blade fuses / DC breakers against bank fault current (110.9)
-   - GFCI/AFCI
-   - PV disconnect (690.13)
-   - an SPD requirement (the SPD description cites 230.67, but nothing checks it)
-   - a rule against paralleling batteries of different voltages (the BMS just trips every
-     2 minutes)
-   - a rule requiring a charge controller between panels and battery (690.72)
-7. **A neutral landed on the G bar** escapes neutral-size checks. It now usually shows up as
-   an extra bond, if the panel is also bonded.
+   - A switch in a DC negative is cited (404.2(B)) only when that negative is grounded. In a
+     floating system it is advisor feedback with no fine.
+   - The 240.21(B) tap rule is *not* recognised. The wire-sizing concept now says so.
+   - The GEC stays at 6 AWG, now cited as 250.64(B): 8 AWG only in conduit or armour, and the
+     game's runs are exposed.
+   - Ampacity stays on the 75 °C column, assuming 75 °C terminals. The wire-sizing concept says
+     so and cites 110.14(C).
+6. **Rules added:**
+   - **110.9 interrupting rating** (chapter 3+). The first fuse or breaker off a battery bank
+     must interrupt the bank's fault current (Σ V ÷ R_int per string). Ratings: blade fuse
+     1 kA, DC breaker 10 kA, Class-T 20 kA. The Ch3 objective now says to protect the
+     controller feed with a DC breaker.
+   - **690.72**: PV wired straight to a battery.
+   - **480.4**: batteries of different voltage classes joined + to +.
+   - **230.67**: a house service needs a grounded SPD somewhere on its system (simplified: one
+     SPD for the whole system, not one per house).
+   - Still not modelled: GFCI/AFCI and the 690.13 PV disconnect.
+7. **A neutral landed on the G bar.** *Fixed.* A load's or house's neutral on any ground terminal
+   is cited (250.24(A)(5) / 250.142(B)) and no longer counted as a bond. N-to-G wires at sources
+   and panels are still bonding jumpers.

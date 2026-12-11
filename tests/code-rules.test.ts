@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { inspect, maxOcpFor } from '../src/engine/code';
+import { solveWorld } from '../src/engine/circuit';
+import { advise, inspect, maxOcpFor } from '../src/engine/code';
 import type { Comp, World } from '../src/engine/types';
-import { add, wire, world } from './helpers';
+import { add, env, wire, world } from './helpers';
 
 const ids = (w: World, ch = 4) => inspect(w, null, { chapter: ch }).map((v) => v.id);
 
@@ -201,6 +202,22 @@ describe('4. switch / OCPD in the grounded conductor (NEC 404.2(B), 240.22)', ()
     wire(w, b, 'pos', f, 'a'); wire(w, f, 'b', l, 'a'); wire(w, l, 'b', sw, 'a'); wire(w, sw, 'b', b, 'neg');
     expect(ids(w, 1)).toEqual(['switch-neg']);
   });
+  it('switch in a DC negative: a violation only if the negative is grounded (404.2(B)), otherwise advice', () => {
+    const rig = (grounded: boolean) => {
+      const w = world();
+      const b = add(w, 'bat12-50'); const f = add(w, 'fuse', 0, 0, { rating: 5 }); const sw = add(w, 'switch'); const l = add(w, 'bulb12');
+      wire(w, b, 'pos', f, 'a'); wire(w, f, 'b', l, 'a'); wire(w, l, 'b', sw, 'a'); wire(w, sw, 'b', b, 'neg');
+      if (grounded) wire(w, b, 'neg', add(w, 'rod'), 'G', '6');
+      const sol = solveWorld(w, env());
+      return { v: inspect(w, sol, { chapter: 1 }).map((x) => x.id), a: advise(w, sol).map((x) => x.title) };
+    };
+    const floating = rig(false);
+    expect(floating.v).not.toContain('switch-neg');
+    expect(floating.a.some((t) => /negative wire/.test(t))).toBe(true);
+    const grounded = rig(true);
+    expect(grounded.v).toContain('switch-neg');
+    expect(grounded.a.some((t) => /negative wire/.test(t))).toBe(false);
+  });
   it('DC breaker in an AC neutral fails', () => {
     const p = plant();
     const h = add(p.w, 'ac-heater');
@@ -244,6 +261,8 @@ describe('5. NEC 240.4(B) next size up', () => {
       const house = add(w, 'house');
       dp.st.breakers![0].rating = rating;
       wire(w, dp, 'f1a', house, 'L1', '6', 110); wire(w, dp, 'f1b', house, 'L2', '6', 110); wire(w, dp, 'N', house, 'N', '6', 110);
+      const spd = add(w, 'spd240'); dp.st.breakers![1].rating = 30;
+      wire(w, dp, 'f2a', spd, 'L1', '10', 1); wire(w, dp, 'f2b', spd, 'L2', '10', 1); wire(w, dp, 'N', spd, 'N', '10', 1); wire(w, spd, 'G', dp, 'G', '10', 1);
       return ids(w);
     };
     expect(mk(70)).toEqual([]);
@@ -256,7 +275,7 @@ describe('5. NEC 240.4(B) next size up', () => {
   });
 });
 
-describe('6. grounding conductor sizes (NEC 250.122, 250.66)', () => {
+describe('6. grounding conductor sizes (NEC 250.122, 250.64(B))', () => {
   it('EGC: 12 AWG on a 20 A circuit passes, 14 AWG fails', () => {
     const ok = plant();
     branch(ok, 'ac-micro', 3, 20, '12', '12', '12');
@@ -331,5 +350,75 @@ describe('9. fuse voltage rating (NEC 110.9)', () => {
     const f = add(w, 'fuse', 0, 0, { rating: 10 }); const l = add(w, 'r4k7');
     wire(w, bs[2], 'pos', f, 'a', '14', 1); wire(w, f, 'b', l, 'a', '14', 1); wire(w, l, 'b', bs[0], 'neg', '14', 1);
     expect(ids(w, 2)).toContain('fuse-volt');
+  });
+});
+
+describe('7. rules added after the expert playtest', () => {
+  const fused = (bat: string, fuse: string, ch: number) => {
+    const w = world();
+    const b = add(w, bat); const f = add(w, fuse, 0, 0, { rating: fuse === 'fuse-t' ? 60 : 20 }); const l = add(w, 'bulb12');
+    wire(w, b, 'pos', f, 'a', '6', 1); wire(w, f, 'b', l, 'a', '6', 3); wire(w, l, 'b', b, 'neg', '6', 3);
+    return ids(w, ch).filter((x) => x === 'aic');
+  };
+  it('110.9: a blade fuse cannot be the first protection on a bank that can deliver more than 1 kA (chapter 3+)', () => {
+    expect(fused('bat12-100', 'fuse', 3)).toEqual(['aic']); // ~1500 A
+    expect(fused('bat12-50', 'fuse', 3)).toEqual([]); // ~1000 A: within rating
+    expect(fused('bat12-100', 'fuse-t', 3)).toEqual([]);
+    expect(fused('bat12-100', 'breaker-dc', 3)).toEqual([]);
+    expect(fused('bat12-100', 'fuse', 2)).toEqual([]); // before Class-T is available
+  });
+  it('110.9: parallel strings add their fault current', () => {
+    const w = world();
+    const bs = [0, 1, 2, 3].map(() => add(w, 'bat12-lfp'));
+    for (let k = 1; k < 4; k++) { wire(w, bs[0], 'pos', bs[k], 'pos', '2/0', 1); wire(w, bs[0], 'neg', bs[k], 'neg', '2/0', 1); }
+    const br = add(w, 'breaker-dc', 0, 0, { rating: 100 }); const l = add(w, 'bulb12');
+    wire(w, bs[0], 'pos', br, 'a', '2', 1); wire(w, br, 'b', l, 'a', '2', 3); wire(w, l, 'b', bs[0], 'neg', '2', 3);
+    expect(ids(w, 3)).toContain('aic'); // 4 × 2560 A > 10 kA
+  });
+  it('690.72: PV wired straight to a battery fails', () => {
+    const w = world();
+    const p = add(w, 'pv100'); const b = add(w, 'bat12-100'); const f = add(w, 'fuse', 0, 0, { rating: 10 });
+    wire(w, p, 'pos', f, 'a', '10', 3); wire(w, f, 'b', b, 'pos', '10', 1); wire(w, p, 'neg', b, 'neg', '10', 3);
+    expect(ids(w, 2)).toContain('pv-no-cc');
+  });
+  it('480.4: batteries of different voltage joined + to + fail; same voltage passes', () => {
+    const rig = (other: string) => {
+      const w = world();
+      const a = add(w, 'bat12-100'); const b = add(w, other);
+      wire(w, a, 'pos', b, 'pos', '2', 1); wire(w, a, 'neg', b, 'neg', '2', 1);
+      return ids(w, 2).filter((x) => x === 'bat-mix');
+    };
+    expect(rig('bat48-lfp')).toEqual(['bat-mix']);
+    expect(rig('bat12-lfp')).toEqual([]);
+  });
+  it('250.142(B): a load neutral landed on the G bar fails, even when it is the only bond', () => {
+    for (const bonded of [true, false]) {
+      const p = plant();
+      p.pnl.st.bonded = bonded;
+      const ld = add(p.w, 'ac-lights');
+      p.pnl.st.breakers![0].rating = 15;
+      wire(p.w, p.pnl, 'b1', ld, 'L', '14', 20);
+      wire(p.w, ld, 'N', p.pnl, 'G', '14', 20);
+      wire(p.w, ld, 'G', p.pnl, 'G', '14', 20);
+      const v = ids(p.w);
+      expect(v).toContain('neutral-on-ground');
+      expect(v).not.toContain('multi-bond'); // cited once, not also as a second bond
+    }
+    const p = plant();
+    branch(p, 'ac-lights', 1, 15, '14');
+    expect(ids(p.w)).not.toContain('neutral-on-ground');
+  });
+  it('230.67: a house service with no grounded SPD fails', () => {
+    const w = world();
+    const b = add(w, 'bat48-lfp'); const ft = add(w, 'fuse-t', 0, 0, { rating: 200 });
+    const inv = add(w, 'inv6000'); const house = add(w, 'house');
+    wire(w, b, 'pos', ft, 'a', '4/0', 1); wire(w, ft, 'b', inv, 'dcp', '4/0', 3); wire(w, b, 'neg', inv, 'dcn', '4/0', 3);
+    wire(w, inv, 'L1', house, 'L1', '2/0', 30); wire(w, inv, 'L2', house, 'L2', '2/0', 30); wire(w, inv, 'N', house, 'N', '2/0', 30);
+    expect(ids(w)).toContain('spd-service');
+    const spd = add(w, 'spd240');
+    wire(w, inv, 'L1', spd, 'L1', '10', 1); wire(w, inv, 'L2', spd, 'L2', '10', 1); wire(w, inv, 'N', spd, 'N', '10', 1);
+    expect(ids(w)).toContain('spd-service'); // its ground lead isn't connected yet
+    wire(w, spd, 'G', add(w, 'rod'), 'G', '6', 3);
+    expect(ids(w)).not.toContain('spd-service');
   });
 });

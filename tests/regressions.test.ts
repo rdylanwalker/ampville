@@ -717,3 +717,28 @@ describe('hot conductors land only on hot terminals', () => {
     expect(g.inspectNow().some((v) => v.id === 'hot-to-neutral')).toBe(true);
   });
 });
+
+describe('PV connected before the battery (install sequence)', () => {
+  it('an auto 12/24 V MPPT fed high PV voltage first latches 24 V and refuses a 12 V battery, without random damage', () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0); // the old rule destroyed it on a low roll
+    const g = mk(2);
+    g.s.cash = 50000;
+    g.s.t = Math.ceil(g.s.t / 1440) * 1440 + 12 * 60;
+    const cc = place(g, 'cc-mppt30', 52, 37);
+    const p1 = place(g, 'pv200', 35, 62);
+    const p2 = place(g, 'pv200', 42, 62);
+    wire(g, p1, 'neg', p2, 'pos', '10');
+    wire(g, p1, 'pos', cc, 'pvp', '10');
+    wire(g, p2, 'neg', cc, 'pvn', '10');
+    build(g);
+    expect(cc.st.damaged).toBeFalsy();
+    expect(cc.st.vSysFromPv).toBe(true);
+    const b = place(g, 'bat12-100', 44, 34);
+    wire(g, b, 'pos', cc, 'bp', '8');
+    wire(g, cc, 'bn', b, 'neg', '8');
+    build(g);
+    run(g, 5);
+    expect(cc.st.damaged).toBeFalsy();
+    expect(g.reading(cc.id)!.status).toMatch(/detected a 24 V system/);
+  });
+});

@@ -171,15 +171,18 @@ export function solveWorld(world: World, env: Env, opts: { includePlanned?: bool
     if (e.b === 0 && e.a !== 0) grounded.add(sol.group[e.a]);
   }
 
-  // Hot-conductor connectivity: union over every element, ignoring return conductors
-  // (neutral, ground, DC negative) and earth. Two sources linked here are truly paralleled.
+  // Hot-conductor connectivity: union over low-impedance elements (wires, closed switches and
+  // breakers, source resistance), ignoring return conductors (neutral, ground, DC negative) and
+  // earth. Two sources linked here are truly paralleled. Loads (> 2 Ω) don't count: two
+  // unsynchronised inverters on L1/L2 only put a wandering voltage across a 240 V load.
+  const HOT_TIE_G = 0.5; // ≤ 2 Ω: any wire run in the game, never a 120/240 V load
   const RETURN = new Set(['neutral', 'ground', 'neg']);
   const isReturn = new Uint8Array(count + 1);
   for (const c of comps) for (const t of part(c.part).terminals) if (RETURN.has(t.role)) isReturn[nodeOf.get(tkey(c.id, t.id))!] = 1;
   const uf = Array.from({ length: count + 1 }, (_, k) => k);
   const find = (x: number): number => (uf[x] === x ? x : (uf[x] = find(uf[x])));
   for (const e of net.gs) {
-    if (e.g < 1e-6 || e.a === 0 || e.b === 0 || isReturn[e.a] || isReturn[e.b]) continue;
+    if (e.g < HOT_TIE_G || e.a === 0 || e.b === 0 || isReturn[e.a] || isReturn[e.b]) continue;
     uf[find(e.a)] = find(e.b);
   }
   const acSrc = sources.filter((x) => x.domain === 'ac');

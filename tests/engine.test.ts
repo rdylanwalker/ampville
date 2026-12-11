@@ -147,6 +147,25 @@ describe('solar', () => {
     expect(pr.p).toBeGreaterThan(92);
     expect(sim.sol!.comp.get(c.id)!.i).toBeGreaterThan(6.4);
   });
+  it('over-panelled MPPT curtails the panels at its current limit instead of burning the surplus', () => {
+    const w = world();
+    const c = add(w, 'cc-mppt30');
+    const b = add(w, 'bat12-100', 0, 0, { soc: 0.5 });
+    wire(w, c, 'bp', b, 'pos', '4', 3);
+    wire(w, c, 'bn', b, 'neg', '4', 3);
+    for (let k = 0; k < 8; k++) {
+      const p = add(w, 'pv100');
+      wire(w, p, 'pos', c, 'pvp', '4', 10);
+      wire(w, p, 'neg', c, 'pvn', '4', 10);
+    }
+    const sim = new Simulator(w);
+    for (let k = 0; k < 100; k++) sim.advance(env(), 0.2);
+    const r = sim.sol!.comp.get(c.id)!;
+    const out = r.i * r.v;
+    expect(r.i).toBeGreaterThan(29.5);
+    expect(r.extra.ppv as number).toBeLessThan((out / 0.97) * 1.04);
+    expect(r.extra.ppv as number).toBeGreaterThan(out);
+  });
   it('panel at night produces nothing and does not drain battery', () => {
     const { w, b } = pvSystem('cc-pwm');
     const s = new Simulator(w).advance(env({ sun: 0, hour: 0, t: 0 }), 1);
@@ -218,5 +237,63 @@ describe('AC', () => {
       const tripped = pnl.st.breakers![0].tripped || !!inv.st.fault;
       expect(tripped).toBe(bonded);
     }
+  });
+});
+
+describe('AC sources paralleled', () => {
+  function twoInverters(join: 'house' | 'wire') {
+    const w = world();
+    const invs = [0, 1].map(() => {
+      const b = add(w, 'bat12-100', 0, 0, { soc: 0.9 });
+      const inv = add(w, 'inv2000', 0, 0, { on: true });
+      wire(w, b, 'pos', inv, 'dcp', '2', 2);
+      wire(w, b, 'neg', inv, 'dcn', '2', 2);
+      return inv;
+    });
+    if (join === 'house') {
+      const h = add(w, 'house');
+      wire(w, invs[0], 'L', h, 'L1', '10', 5);
+      wire(w, invs[1], 'L', h, 'L2', '10', 5);
+      wire(w, invs[0], 'N', h, 'N', '10', 5);
+      wire(w, invs[1], 'N', h, 'N', '10', 5);
+    } else {
+      wire(w, invs[0], 'L', invs[1], 'L', '10', 5);
+      wire(w, invs[0], 'N', invs[1], 'N', '10', 5);
+    }
+    const sim = new Simulator(w);
+    for (let k = 0; k < 5; k++) sim.advance(env(), 0.2);
+    return invs;
+  }
+  it('two separate inverters on L1/L2 with a shared neutral are not "hots tied" through a 240 V load', () => {
+    for (const inv of twoInverters('house')) expect(inv.st.damaged).toBeFalsy();
+  });
+  it('a wire joining two inverter hots still destroys them', () => {
+    for (const inv of twoInverters('wire')) expect(inv.st.damaged).toBeTruthy();
+  });
+});
+
+describe('charge controller voltage guessed from PV', () => {
+  it('stays latched while energised and clears once PV and battery are both removed', () => {
+    const w = world();
+    const c = add(w, 'cc-mppt30', 0, 0, { vSys: 24, vSysFromPv: true });
+    const b = add(w, 'bat12-100', 0, 0, { soc: 0.8 });
+    const p = add(w, 'pv200');
+    const p2 = add(w, 'pv200');
+    wire(w, p, 'neg', p2, 'pos', '10', 2);
+    const pvWires = [wire(w, p, 'pos', c, 'pvp', '10', 5), wire(w, p2, 'neg', c, 'pvn', '10', 5)];
+    const batWires = [wire(w, c, 'bp', b, 'pos', '8', 2), wire(w, c, 'bn', b, 'neg', '8', 2)];
+    const sim = new Simulator(w);
+    for (let k = 0; k < 5; k++) sim.advance(env(), 0.2);
+    expect(sim.sol!.comp.get(c.id)!.ok).toBe(false);
+    w.wires = w.wires.filter((x) => !batWires.includes(x));
+    for (let k = 0; k < 5; k++) sim.advance(env(), 0.2);
+    expect(c.st.vSysFromPv).toBe(true); // PV alone keeps it awake with the wrong guess
+    w.wires = w.wires.filter((x) => !pvWires.includes(x));
+    for (let k = 0; k < 5; k++) sim.advance(env(), 0.2);
+    expect(c.st.vSysFromPv).toBe(false);
+    w.wires.push(...batWires);
+    for (let k = 0; k < 5; k++) sim.advance(env(), 0.2);
+    expect(sim.sol!.comp.get(c.id)!.ok).toBe(true);
+    expect(c.st.vSys).toBe(12);
   });
 });

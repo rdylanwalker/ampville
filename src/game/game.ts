@@ -886,10 +886,8 @@ export class Game {
       if (p.model === 'led' && r.i > 0.05) items.push({ title: 'LED would burn out', detail: `${(r.i * 1000).toFixed(0)} mA — add a series resistor.` });
       if (p.model === 'resistor' && r.p > 0.5) items.push({ title: `${p.short} would overheat`, detail: `${r.p.toFixed(2)} W on a ½ W part.` });
     }
-    for (const g of sol.groupInfo) {
-      if (g.acSources.size && g.domains.has('dc')) items.push({ title: 'DC source connected to the AC side', detail: 'An inverter output would be back-fed with DC.' });
-      if (g.acSources.size > 1) items.push({ title: 'Two AC sources tied together', detail: 'Use a transfer switch.' });
-    }
+    if (sol.dcOnAc.length) items.push({ title: 'DC source connected to the AC side', detail: 'An inverter output would be back-fed with DC.' });
+    if (sol.acParallel.length) items.push({ title: 'Two AC sources tied together', detail: 'Their hot wires are joined. Use a transfer switch.' });
     const v = inspect(clone, sol, { chapter: this.ch.num });
     for (const x of v) items.push({ title: x.title, detail: x.detail, ref: x.ref });
     this.popup({ kind: 'inspection', title: items.length ? `📐 Engineer's review: ${items.length} concern${items.length > 1 ? 's' : ''}` : '📐 Engineer\'s review: design looks good', body: ['The engineer simulated your planned design as if it were built right now (current time of day and weather).'], list: items.slice(0, 14) });
@@ -1404,9 +1402,12 @@ export class Game {
       const vpv = (r?.extra.vpv as number) ?? 0;
       if (r && /No battery/.test(r.status) && Math.abs(vpv) > 5) {
         this.s.flags.orderMistake = true;
-        if (part(c.part).params.type === 'mppt' && Math.random() < 0.5) {
-          c.st.damaged = 'PV connected before battery';
-          this.popup({ kind: 'incident', severity: 'bad', title: '⚠️ Charge controller damaged', body: ['The solar panels were connected while the controller had no battery to sense. With nothing to regulate against, the panel voltage went straight into its electronics.', 'The manual says: connect the BATTERY first, then the PV. Disconnect in reverse. Following the listing instructions is code (NEC 110.3(B)).'], concept: 'install-sequence' });
+        // An auto 12/24 V controller woken by PV guesses the system voltage from it. High PV
+        // voltage reads as a 24 V system, and a 12 V battery is then refused until power-cycled.
+        if (part(c.part).params.type === 'mppt' && !part(c.part).params.vSys && vpv > 30) {
+          c.st.vSys = 24;
+          c.st.vSysFromPv = true;
+          this.popup({ kind: 'incident', severity: 'warn', title: '⚠️ Controller guessed the wrong system voltage', body: [`The solar panels were connected while the controller had no battery. It woke up on panel power, saw ${vpv.toFixed(0)} V, and decided this is a 24 V system. A 12 V battery connected now will be refused.`, 'To recover: disconnect the PV and the battery, then connect the BATTERY first, then the PV. Following the manual\'s sequence is code (NEC 110.3(B)).'], concept: 'install-sequence' });
         } else {
           this.popup({ kind: 'lesson', severity: 'warn', title: 'Wrong install sequence', body: ['The PV was connected before the battery. This controller survived, but many do not. Battery first, then PV.'], concept: 'install-sequence' });
         }

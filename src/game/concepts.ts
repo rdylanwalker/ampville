@@ -228,10 +228,11 @@ export const CONCEPTS: Record<string, Concept> = {
       'Ampacity is how many amps a wire can carry without overheating. US wire is sized in AWG (American Wire Gauge), and the scale runs backwards: 10 AWG is thicker than 14 AWG.',
       'The NEC table for copper at 75°C lists: 14 AWG 20A, 12 AWG 25A, 10 AWG 35A, 8 AWG 50A, 6 AWG 65A, 4 AWG 85A.',
       'But for small wire, a separate rule caps the fuse or breaker: 14 AWG gets 15A max, 12 AWG gets 20A max, 10 AWG gets 30A max. That extra margin is why 14 AWG runs on 15A breakers in houses.',
+      'Two simplifications in this game. It assumes every terminal is rated 75°C; if a terminal is only rated 60°C, circuits of 100A or less must use the lower 60°C column (8 AWG drops to 40A, NEC 110.14(C)). And every wire here must be protected at its own ampacity; real code also allows short "tap" conductors, under 10 ft, off a larger fuse (NEC 240.21(B)).',
     ],
     analogy: 'A fire hose carries far more water than a garden hose. Push too much through the small hose and it bursts.',
     example: 'A 25A load needs at least 10 AWG, because 12 AWG is limited to a 20A breaker even though its table ampacity is 25A.',
-    codeRef: 'NEC 310.16, NEC 240.4(D)',
+    codeRef: 'NEC 310.16, NEC 240.4(D), NEC 110.14(C)',
   },
 
   'voltage-drop': {

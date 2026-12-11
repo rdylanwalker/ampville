@@ -794,6 +794,7 @@ const cc: Model = {
     let status: string;
     if (st.damaged) status = 'DESTROYED: ' + st.damaged;
     else if (vb < -1) status = 'BATTERY REVERSED!';
+    else if (!c.it.valid && st.vSysFromPv && vb > 1) status = `Powered up from PV and detected a ${ccSys(c)} V system, so it rejects this ${vb.toFixed(1)} V battery. Disconnect PV and battery, then connect the battery first.`;
     else if (!c.it.valid) status = vb > 1 ? `Battery voltage ${vb.toFixed(1)} V not valid for this controller` : 'No battery detected — controller asleep';
     else if (vpv < -1) status = 'PV wired backwards — no charging';
     else if (ppv < 0.5 && !absorbing) status = 'Waiting for sun';
@@ -821,7 +822,9 @@ const cc: Model = {
     if (c.it.valid && vb > ccSys(c) * 0.75) st.ccSeen = true;
     if (vb < 1) st.ccSeen = false;
     if (!c.it.valid) {
-      if (vb < 1 && !num(c.part, 'vSys')) st.vSys = 0;
+      // A voltage guessed from PV sticks until the controller is fully de-energised.
+      const dead = vb < 1 && Math.abs((c.r.extra.vpv as number) ?? 0) < 1;
+      if (st.vSysFromPv ? dead : vb < 1 && !num(c.part, 'vSys')) { st.vSys = 0; st.vSysFromPv = false; }
       return;
     }
     const sys = ccSys(c);
@@ -831,15 +834,22 @@ const cc: Model = {
       st.duty = vb > vAbs ? Math.max(0, (st.duty ?? 1) - Math.min(1, dt * 3) * 0.4) : Math.min(1, (st.duty ?? 1) + Math.min(1, dt * 2) * 0.3);
       return;
     }
-    // Perturb & observe MPPT. In absorb (CV) mode, back off the panels to match demand.
+    // Perturb & observe MPPT. When the output can't use it all (absorb mode, or the current
+    // limit in bulk), back the panels off toward open-circuit so input matches output.
+    // A real controller curtails like this; it doesn't burn the surplus as heat.
     const p = c.r.p;
     const vpv = c.r.extra.vpv as number;
     const stepV = Math.max(0.15, Math.abs(vpv) * 0.015);
     const eff = num(c.part, 'eff');
-    const limited = ((c.it.mode as number) ?? 0) > 0 && p * eff > c.r.i * vb * 1.05 + 2;
+    const out = c.r.i * vb;
+    const excess = p * eff - out;
+    const cv = ((c.it.mode as number) ?? 0) > 0;
+    const atLimit = !cv && ((c.it.iout as number) ?? 0) >= num(c.part, 'iMax') * 0.995;
     let vset = Math.max(st.vset ?? 0, vb + 1);
     if (p < 0.5) vset -= stepV * 2;
-    else if (limited) vset += stepV;
+    // Bulk at the current limit: settle where input = output ÷ efficiency.
+    else if (atLimit) vset += excess > out * 0.01 + 1 ? stepV * Math.min(1, excess / (0.1 * p + 1)) : -stepV * 0.1;
+    else if (cv && excess > out * 0.05 + 2) vset += stepV;
     else {
       if (p < (st.lastP ?? 0) - 0.05) st.dir = -(st.dir ?? 1);
       vset += (st.dir ?? 1) * stepV;

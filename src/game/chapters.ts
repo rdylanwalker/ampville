@@ -412,7 +412,7 @@ const ch3: ChapterDef = {
   objectives: [
     {
       id: 'charge', title: 'Sunlight → controller → 24 V battery bank', reward: 200,
-      text: 'Make a 24 V bank: two 12 V batteries in SERIES (+ of one to − of the other; the bank\'s output is the remaining + and −). Put panels in the sunny clearing (out of tree shade), two in series per string, wired to the MPPT controller\'s PV+/PV−. Controller B+/B− go to the bank (fuse the + at the battery). Connect the BATTERY to the controller before the PV.',
+      text: 'Make a 24 V bank: two 12 V batteries in SERIES (+ of one to − of the other; the bank\'s output is the remaining + and −). Put panels in the sunny clearing (out of tree shade), two in series per string, wired to the MPPT controller\'s PV+/PV−. Controller B+/B− go to the bank (protect the + at the battery with a DC breaker: a blade fuse can\'t interrupt a battery bank\'s short-circuit current). Connect the BATTERY to the controller before the PV.',
       hint: 'Series adds VOLTS, parallel adds AMP-HOURS. An MPPT controller needs panel voltage well above battery voltage — two 19 V panels in series give ~38 V. Dispatch battery wiring first, then the PV wires as a second batch.',
       concepts: ['series-parallel-batteries', 'solar-pv', 'charge-controller', 'install-sequence'],
       done: 'Photons knock electrons loose in silicon; the controller harvests that power at the panel\'s best voltage and charges the battery safely, stopping when full.',

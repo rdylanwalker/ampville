@@ -126,6 +126,8 @@ export interface CompState {
   iLim?: number;
   duty?: number;
   vSys?: number;
+  /** Auto-detect controller guessed its system voltage from PV at power-up (no battery yet). */
+  vSysFromPv?: boolean;
   /** Charge controller has seen a valid battery: it may wake a BMS-locked one from PV. */
   ccSeen?: boolean;
   fault?: string | null;
